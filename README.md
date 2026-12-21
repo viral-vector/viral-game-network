@@ -79,7 +79,8 @@ setup messages and need these optional settings:
 A lobby socket frame `{"type":"signal","to":"<member key>","data":...}` reaches only
 that member, as `{"type":"signal","from":"<member key>","data":...}`, and is never
 stored in the lobby history. Browsers pass their token as the socket's second
-subprotocol: `new WebSocket(url, ["vgn", token])`.
+subprotocol: `new WebSocket(url, ["vgn", token])`. After the history replay the socket sends
+`{"type":"ready"}`: signals to the member reach it from then on.
 
 Schedule recurring workers using the same image and service configuration, with
 `VNET_JOB_NAME` set to `monitoring`, `lobby_server_provisioner`,

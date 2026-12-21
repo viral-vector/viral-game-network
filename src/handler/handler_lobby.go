@@ -220,6 +220,10 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			return
 		}
 	}
+	// Signals sent to this member from now on reach it.
+	if err := send([]byte(LobbyReadyFrame)); err != nil {
+		return
+	}
 
 	// WebSocket connections allow only one writer at a time.
 	write := lobbyLiveWriter(history, send)

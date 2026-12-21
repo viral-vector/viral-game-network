@@ -42,6 +42,9 @@ func memberKey(user *dbtype.User) string {
 	return fmt.Sprint(user.ID.ID)
 }
 
+// LobbyReadyFrame follows the history replay: the member is subscribed to its signals.
+const LobbyReadyFrame = `{"type":"ready"}`
+
 // signalFrame is what a member sends: {"type":"signal","to":"<member key>","data":...}.
 type signalFrame struct {
 	Type string          `json:"type"`

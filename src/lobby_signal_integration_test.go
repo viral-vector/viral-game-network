@@ -13,6 +13,7 @@ import (
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/handler"
 	"viral-game-network/tests/support"
 
 	"github.com/fasthttp/websocket"
@@ -79,6 +80,10 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 			t.Fatalf("subprotocol not selected: %q", response.Header.Get("Sec-WebSocket-Protocol"))
 		}
 		t.Cleanup(func() { connection.Close() })
+		connection.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, message, err := connection.ReadMessage(); err != nil || string(message) != handler.LobbyReadyFrame {
+			t.Fatalf("ready frame: %s %v", message, err)
+		}
 		return connection
 	}
 	hostSocket := dial(hostToken, http.Header{"Viral-Game-Network-Token": []string{hostToken}})
