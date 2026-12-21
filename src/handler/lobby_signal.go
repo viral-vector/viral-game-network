@@ -3,8 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	dbtype "viral-game-network/src/database/type"
 )
 
 // Lobby socket frames beyond chat. A signal frame carries a peer connection
@@ -31,14 +33,23 @@ var (
 	errSignalNotFrame = errors.New("not a signal frame")
 )
 
-// signalFrame is what a member sends: {"type":"signal","to":"<user id>","data":...}.
+// memberKey addresses a member's signals: the user's bare record key, which
+// clients read as id.ID in lobby JSON (the record's string form escapes some keys).
+func memberKey(user *dbtype.User) string {
+	if user == nil || user.ID == nil {
+		return ""
+	}
+	return fmt.Sprint(user.ID.ID)
+}
+
+// signalFrame is what a member sends: {"type":"signal","to":"<member key>","data":...}.
 type signalFrame struct {
 	Type string          `json:"type"`
 	To   string          `json:"to"`
 	Data json.RawMessage `json:"data"`
 }
 
-// signalEnvelope is what the recipient receives: {"type":"signal","from":"<user id>","data":...}.
+// signalEnvelope is what the recipient receives: {"type":"signal","from":"<member key>","data":...}.
 type signalEnvelope struct {
 	Type string          `json:"type"`
 	From string          `json:"from"`
@@ -46,8 +57,8 @@ type signalEnvelope struct {
 }
 
 // lobbySignalChannel is the pub/sub channel of one member's signals in one lobby.
-func lobbySignalChannel(lobbyID, userID string) string {
-	return "lobby:" + lobbyID + ":signal:" + userID
+func lobbySignalChannel(lobbyID, member string) string {
+	return "lobby:" + lobbyID + ":signal:" + member
 }
 
 // parseSignal reads a signal frame; errSignalNotFrame means the frame is chat.

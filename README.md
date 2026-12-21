@@ -76,8 +76,8 @@ setup messages and need these optional settings:
   short-lived coturn REST credentials from the shared secret;
   `docker/coturn/turnserver.conf` is a sample coturn configuration.
 
-A lobby socket frame `{"type":"signal","to":"<user id>","data":...}` reaches only
-that member, as `{"type":"signal","from":"<user id>","data":...}`, and is never
+A lobby socket frame `{"type":"signal","to":"<member key>","data":...}` reaches only
+that member, as `{"type":"signal","from":"<member key>","data":...}`, and is never
 stored in the lobby history. Browsers pass their token as the socket's second
 subprotocol: `new WebSocket(url, ["vgn", token])`.
 

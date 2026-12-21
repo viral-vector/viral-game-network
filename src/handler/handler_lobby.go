@@ -168,6 +168,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 	channel := "lobby:" + id + ":channel"
 	user := c.Locals("user").(*dbtype.User)
 	userID := user.ModelID()
+	member := memberKey(user)
 	conn := c.Conn
 	defer conn.Close()
 	expires, ok := c.Locals("session_expires").(time.Time)
@@ -198,7 +199,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 	}
 
 	// The lobby's channel (chat, stored) and this member's own signals (never stored).
-	subscription := pubsub.Sub(channel, lobbySignalChannel(id, userID))
+	subscription := pubsub.Sub(channel, lobbySignalChannel(id, member))
 	defer pubsub.Close(subscription)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -272,7 +273,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 				}
 				continue
 			}
-			out, err := signalOut(userID, signal)
+			out, err := signalOut(member, signal)
 			if err != nil || pubsub.Pub(lobbySignalChannel(id, signal.To), out) != nil {
 				return
 			}

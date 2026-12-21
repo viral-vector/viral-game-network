@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"testing"
@@ -84,7 +85,8 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 	guestSocket := dial(guestToken, nil)
 	thirdSocket := dial(thirdToken, nil)
 
-	signal := `{"type":"signal","to":"` + guest.ModelID() + `","data":{"sdp":"offer"}}`
+	key := func(user *dbtype.User) string { return fmt.Sprint(user.ID.ID) }
+	signal := `{"type":"signal","to":"` + key(guest) + `","data":{"sdp":"offer"}}`
 	if err := hostSocket.WriteMessage(websocket.TextMessage, []byte(signal)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 		From string          `json:"from"`
 		Data json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(message, &envelope); err != nil || envelope.Type != "signal" || envelope.From != host.ModelID() || string(envelope.Data) != `{"sdp":"offer"}` {
+	if err := json.Unmarshal(message, &envelope); err != nil || envelope.Type != "signal" || envelope.From != key(host) || string(envelope.Data) != `{"sdp":"offer"}` {
 		t.Fatalf("signal envelope: %s %v", message, err)
 	}
 	thirdSocket.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
