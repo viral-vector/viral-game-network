@@ -77,6 +77,10 @@ func Handle_RedirectAdmin(c fiber.Ctx) error {
 
 func Handle_ValidateTokenUsers(c fiber.Ctx) error {
 	token := c.Get("Viral-Game-Network-Token")
+	// A browser socket cannot set headers: it offers the token as a subprotocol.
+	if token == "" && strings.EqualFold(c.Get("Upgrade"), "websocket") {
+		token = socketProtocolToken(c.Get("Sec-WebSocket-Protocol"))
+	}
 
 	claims, err := auth.ValidateTokenFor(token, auth.UserAudience)
 

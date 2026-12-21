@@ -66,6 +66,21 @@ before switching the database service to version 3.
 5. Open `http://localhost:3000/auth/admin` and sign in with the admin credentials
    configured in `.env`. Register your game applications through the admin panel.
 
+Browser games that connect players directly (WebRTC) use the lobby socket for
+setup messages and need these optional settings:
+
+- `VNET_CORS_ORIGINS`: comma-separated origins allowed to call the API from a
+  browser (none by default).
+- `VNET_STUN_URLS`, `VNET_TURN_URLS`, `VNET_TURN_SECRET`, `VNET_TURN_TTL`: the ICE
+  servers `GET /api/lobby/:id/ice` returns to lobby members. TURN credentials are
+  short-lived coturn REST credentials from the shared secret;
+  `docker/coturn/turnserver.conf` is a sample coturn configuration.
+
+A lobby socket frame `{"type":"signal","to":"<user id>","data":...}` reaches only
+that member, as `{"type":"signal","from":"<user id>","data":...}`, and is never
+stored in the lobby history. Browsers pass their token as the socket's second
+subprotocol: `new WebSocket(url, ["vgn", token])`.
+
 Schedule recurring workers using the same image and service configuration, with
 `VNET_JOB_NAME` set to `monitoring`, `lobby_server_provisioner`,
 `lobby_server_stewardship`, or `lobby_stewardship`. Each worker invocation runs

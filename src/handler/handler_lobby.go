@@ -167,13 +167,14 @@ func Handle_SocketLobby(c *websocket.Conn) {
 	id := c.Params("id")
 	channel := "lobby:" + id + ":channel"
 	user := c.Locals("user").(*dbtype.User)
+	userID := user.ModelID()
 	conn := c.Conn
 	defer conn.Close()
 	expires, ok := c.Locals("session_expires").(time.Time)
 	if !ok || !expires.After(time.Now()) {
 		return
 	}
-	conn.SetReadLimit(4096)
+	conn.SetReadLimit(LobbySocketMaxBytes)
 	conn.SetReadDeadline(expires)
 	authorize := func() error {
 		if !expires.After(time.Now()) {
@@ -196,13 +197,16 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		return conn.WriteMessage(websocket.TextMessage, message)
 	}
 
-	subscription := pubsub.Sub(channel)
+	// The lobby's channel (chat, stored) and this member's own signals (never stored).
+	subscription := pubsub.Sub(channel, lobbySignalChannel(id, userID))
 	defer pubsub.Close(subscription)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, err := subscription.Receive(ctx)
-	cancel()
-	if err != nil {
-		return
+	for range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, err := subscription.Receive(ctx)
+		cancel()
+		if err != nil {
+			return
+		}
 	}
 
 	// Redis stores history as a list. Replay it before starting live writes.
@@ -250,6 +254,8 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		<-done
 	}()
 
+	chatBucket := newTokenBucket(LobbyChatRate, LobbyChatBurst, time.Now())
+	signalBucket := newTokenBucket(LobbySignalRate, LobbySignalBurst, time.Now())
 	for {
 		_, message, err := conn.ReadMessage()
 		if err != nil {
@@ -258,13 +264,45 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		if authorize() != nil {
 			return
 		}
+		signal, err := parseSignal(message)
+		if err == nil {
+			if !signalBucket.allow(time.Now()) {
+				if write([]byte(`{"error":"Signal rate limit"}`)) != nil {
+					return
+				}
+				continue
+			}
+			out, err := signalOut(userID, signal)
+			if err != nil || pubsub.Pub(lobbySignalChannel(id, signal.To), out) != nil {
+				return
+			}
+			continue
+		}
+		if err != errSignalNotFrame {
+			if write([]byte(`{"error":"Bad signal: `+err.Error()+`"}`)) != nil {
+				return
+			}
+			continue
+		}
+		if len(message) > LobbyChatMaxBytes {
+			if write([]byte(`{"error":"Message too long"}`)) != nil {
+				return
+			}
+			continue
+		}
+		if !chatBucket.allow(time.Now()) {
+			if write([]byte(`{"error":"Chat rate limit"}`)) != nil {
+				return
+			}
+			continue
+		}
 		if len(message) < 3 {
 			if err := write([]byte(`{"error":"Message length should >= 3"}`)); err != nil {
 				return
 			}
 			continue
 		}
-		if err := ministration.Service_Lobby_Notify(id, string(message), user.ID.String()); err != nil {
+		if err := ministration.Service_Lobby_Notify(id, string(message), userID); err != nil {
 			return
 		}
 	}

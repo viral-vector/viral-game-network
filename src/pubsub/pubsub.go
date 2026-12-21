@@ -27,9 +27,9 @@ func Pub(key string, msg []byte) error {
 	return nil
 }
 
-func Sub(key string) *redis.PubSub {
-	sb := rdb.Subscribe(ctx, key)
-	return sb
+// Sub subscribes to one or more channels; Receive once per channel confirms them.
+func Sub(keys ...string) *redis.PubSub {
+	return rdb.Subscribe(ctx, keys...)
 }
 
 func Close(sb *redis.PubSub) {

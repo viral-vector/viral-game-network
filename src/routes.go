@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/contrib/v3/websocket"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/helmet"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 	"github.com/gofiber/fiber/v3/middleware/logger"
@@ -17,6 +18,14 @@ import (
 )
 
 func serve_routes(app *fiber.App) {
+	// Browser game clients on other origins (VNET_CORS_ORIGINS, comma-separated); none by default.
+	if origins := splitOrigins(os.Getenv("VNET_CORS_ORIGINS")); len(origins) > 0 {
+		app.Use(cors.New(cors.Config{
+			AllowOrigins: origins,
+			AllowMethods: []string{fiber.MethodGet, fiber.MethodPost, fiber.MethodOptions},
+			AllowHeaders: []string{"Content-Type", "Viral-Game-Network-AppKey", "Viral-Game-Network-Token"},
+		}))
+	}
 	app.Use(helmet.New())
 	app.Use(logger.New(logger.Config{
 		Format:     "${pid} ${status} - ${method} ${path}\n",
@@ -164,8 +173,21 @@ func serve_routes(app *fiber.App) {
 	grp_lobby.Get("", handler.Handle_AllLobby).Name("lobby/all")
 	grp_lobby.Post("/host", handler.Handle_HostLobby).Name("lobby/host")
 	grp_lobby.Post("/:id/join", handler.Handle_JoinLobby).Name("lobby/join")
-	grp_lobby.Get("/:id/socket", middleware.Lobby_Read, websocket.New(handler.Handle_SocketLobby)).Name("lobby/socket")
+	grp_lobby.Get("/:id/socket", middleware.Lobby_Read, websocket.New(handler.Handle_SocketLobby, websocket.Config{
+		Subprotocols: []string{handler.LobbySocketProtocol},
+	})).Name("lobby/socket")
+	grp_lobby.Get("/:id/ice", middleware.Lobby_Read, handler.Handle_LobbyIce).Name("lobby/ice")
 	grp_lobby.Post("/:id", middleware.Lobby_Write, handler.Handle_SetLobby).Name("lobby/put")
 	grp_lobby.Get("/:id", handler.Handle_GetLobby).Name("lobby/get")
 
+}
+
+func splitOrigins(value string) []string {
+	var origins []string
+	for _, origin := range strings.Split(value, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
