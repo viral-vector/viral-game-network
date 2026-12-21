@@ -1,0 +1,55 @@
+# Throwaway local stack for game developers: an in-memory store, a cache and the
+# application built from this checkout. Every value below is a local-only dev
+# placeholder, not a secret. Ports are bound to 127.0.0.1 and differ from
+# docker-compose.yaml, so both stacks can run side by side.
+#
+#   docker compose -f docker-compose.dev.yaml up -d --build
+#   docker compose -f docker-compose.dev.yaml down
+#
+# Seed a game's Application through the store's /sql endpoint on 127.0.0.1:13800
+# (namespace "dev", database "vgn") before its players sign in.
+name: vgn-dev
+services:
+  app:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile
+    environment:
+      APP_ENV: development
+      APP_ADMIN_USERNAME: dev
+      APP_ADMIN_PASSWORD: dev-admin-password
+      VNET_JOB_NAME: ""
+      VNET_KEY: vgn-dev-app-key
+      VNET_TOKEN_KEY: vgn-dev-token-signing-key-0123456789abcdef
+      VNET_NAME: vgn-dev
+      VNET_HOST: 127.0.0.1
+      VNET_PORT: "3000"
+      VNET_TOKEN_EXPIRE: "120"
+      CACHE_ENDPOINT: cache:6379
+      CACHE_USERNAME: ""
+      CACHE_PASSWORD: ""
+      STORE_ENDPOINT: ws://store:8000/rpc
+      STORE_USERNAME: dev
+      STORE_PASSWORD: dev
+      STORE_DATABASE: dev
+      VNET_CORS_ORIGINS: ${VGN_DEV_CORS_ORIGINS:-http://127.0.0.1:5173,http://localhost:5173}
+    depends_on:
+      store:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    ports:
+      - "127.0.0.1:13000:3000"
+  cache:
+    image: redis:8.10.2-alpine
+    command: redis-server --save "" --appendonly no --loglevel warning
+  store:
+    image: surrealdb/surrealdb:v3.3.0
+    command: start --bind 0.0.0.0:8000 --user dev --pass dev memory
+    ports:
+      - "127.0.0.1:13800:8000"
+    healthcheck:
+      test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://localhost:8000"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
