@@ -71,6 +71,9 @@ setup messages and need these optional settings:
 
 - `VNET_CORS_ORIGINS`: comma-separated origins allowed to call the API from a
   browser (none by default).
+- `VNET_TRUSTED_PROXIES`: comma-separated addresses or CIDR ranges of your reverse
+  proxies (none by default). Set it behind a proxy or ingress: rate limits then count
+  each client by `X-Forwarded-For`; without it all players share one limit.
 - `VNET_STUN_URLS`, `VNET_TURN_URLS`, `VNET_TURN_SECRET`, `VNET_TURN_TTL`: the ICE
   servers `GET /api/lobby/:id/ice` returns to lobby members. TURN credentials are
   short-lived coturn REST credentials from the shared secret;

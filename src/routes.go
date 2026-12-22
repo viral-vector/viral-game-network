@@ -19,7 +19,7 @@ import (
 
 func serve_routes(app *fiber.App) {
 	// Browser game clients on other origins (VNET_CORS_ORIGINS, comma-separated); none by default.
-	if origins := splitOrigins(os.Getenv("VNET_CORS_ORIGINS")); len(origins) > 0 {
+	if origins := splitList(os.Getenv("VNET_CORS_ORIGINS")); len(origins) > 0 {
 		app.Use(cors.New(cors.Config{
 			AllowOrigins: origins,
 			AllowMethods: []string{fiber.MethodGet, fiber.MethodPost, fiber.MethodOptions},
@@ -189,12 +189,12 @@ func serve_routes(app *fiber.App) {
 
 }
 
-func splitOrigins(value string) []string {
-	var origins []string
-	for _, origin := range strings.Split(value, ",") {
-		if origin = strings.TrimSpace(origin); origin != "" {
-			origins = append(origins, origin)
+func splitList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
 		}
 	}
-	return origins
+	return items
 }

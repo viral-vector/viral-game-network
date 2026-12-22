@@ -45,6 +45,12 @@ func NewApp(viewsDir, publicDir string) *fiber.App {
 	engine.AddFunc("strip", func(haystack string, needle string) string {
 		return strings.ReplaceAll(haystack, needle, "")
 	})
+	// Behind a proxy every request comes from its address: the rate limits need the client's, which only a listed proxy may tell.
+	proxies := splitList(os.Getenv("VNET_TRUSTED_PROXIES"))
+	proxyHeader := ""
+	if len(proxies) > 0 {
+		proxyHeader = fiber.HeaderXForwardedFor
+	}
 	// Create a new Fiber app
 	app := fiber.New(fiber.Config{
 		CaseSensitive:     true,
@@ -54,6 +60,11 @@ func NewApp(viewsDir, publicDir string) *fiber.App {
 		Views:             engine,
 		ViewsLayout:       "base",
 		PassLocalsToViews: true,
+
+		TrustProxy:         len(proxies) > 0,
+		TrustProxyConfig:   fiber.TrustProxyConfig{Proxies: proxies},
+		ProxyHeader:        proxyHeader,
+		EnableIPValidation: len(proxies) > 0,
 	})
 
 	// Serve static files from the public folder

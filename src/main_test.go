@@ -40,6 +40,34 @@ func TestPublicRoutesAndAuthenticationBoundary(t *testing.T) {
 	}
 }
 
+func TestClientAddressBehindProxy(t *testing.T) {
+	server := support.Redis(t)
+	t.Setenv("CACHE_ENDPOINT", server.Addr())
+	// app.Test's requests come from 0.0.0.0.
+	for _, tc := range []struct{ name, proxies, want string }{
+		{"no proxy listed: the header is not believed", "", "0.0.0.0"},
+		{"another proxy listed", "10.0.0.0/8", "0.0.0.0"},
+		{"behind the listed proxies: the client's, not one it made up", "0.0.0.0, 10.0.0.0/8", "203.0.113.7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("VNET_TRUSTED_PROXIES", tc.proxies)
+			app := NewApp("../views", "../public")
+			defer app.Shutdown()
+			app.Get("/inspect-ip", func(c fiber.Ctx) error { return c.SendString(c.IP()) })
+			request := httptest.NewRequest("GET", "/inspect-ip", nil)
+			request.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.7, 10.1.2.3")
+			response, err := app.Test(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if body, _ := io.ReadAll(response.Body); string(body) != tc.want {
+				t.Fatalf("address %q, want %q", body, tc.want)
+			}
+		})
+	}
+}
+
 func TestRouteMetadataPreservesSearchAndPagingQuery(t *testing.T) {
 	server := support.Redis(t)
 	t.Setenv("CACHE_ENDPOINT", server.Addr())
