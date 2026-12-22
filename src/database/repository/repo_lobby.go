@@ -274,6 +274,78 @@ func joinLobbyTransaction(id string, user *dbtype.User, code string) (*dbtype.Lo
 	return GetLobby(id)
 }
 
+// MinJoinCodeLength is the shortest invitation code a lobby can be found by: a
+// shorter one would be guessed.
+const MinJoinCodeLength = 6
+
+// JoinLobbyByCode joins the application's newest private lobby with this
+// invitation code, so a player types the code alone.
+func JoinLobbyByCode(app *dbtype.Application, user *dbtype.User, code string) (*dbtype.Lobby, error) {
+	if app == nil || app.ID == nil {
+		return nil, fmt.Errorf("missing application")
+	}
+	if len(code) < MinJoinCodeLength {
+		return nil, fmt.Errorf("invalid lobby code")
+	}
+	lobbies, err := database.Query[dbtype.Lobby](`
+		SELECT * FROM Lobby WHERE private=true AND code=$code
+		AND ->Lobby_Application.out CONTAINS type::record($app)
+		ORDER BY date_created DESC LIMIT 1;`,
+		map[string]interface{}{"code": code, "app": app.ModelID()})
+	if err != nil {
+		return nil, err
+	}
+	if len(lobbies) == 0 {
+		return nil, fmt.Errorf("lobby not found")
+	}
+	return JoinLobby(lobbies[0].ModelID(), user, code)
+}
+
+// LeaveLobby ends a membership. A host that leaves hands the lobby to its
+// another member; the last to leave closes it, unless a game server still runs.
+func LeaveLobby(id string, user *dbtype.User) error {
+	if !strings.HasPrefix(id, "Lobby:") || len(id) <= len("Lobby:") || user == nil || user.ID == nil {
+		return fmt.Errorf("invalid lobby or user")
+	}
+	held, err := cache.WithLock(context.Background(), "lobby-lifecycle-lock-"+strings.TrimPrefix(id, "Lobby:"), 60*time.Second, func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := database.Query[any](`
+			BEGIN TRANSACTION;
+			LET $me = array::first(SELECT * FROM Lobby_Users WHERE in=type::record($lobby) AND out=type::record($user));
+			IF $me = NONE { THROW 'Not a lobby member'; };
+			DELETE FROM Lobby_Users WHERE in=type::record($lobby) AND out=type::record($user);
+			IF $me.user_type = 'host' {
+				DELETE FROM Lobby_Host WHERE in=type::record($lobby);
+				LET $next = array::first(SELECT * FROM Lobby_Users WHERE in=type::record($lobby));
+				IF $next != NONE {
+					UPDATE Lobby_Users SET user_type='host' WHERE in=type::record($lobby) AND out=$next.out;
+					LET $heir = $next.out;
+					RELATE (type::record($lobby))->Lobby_Host->$heir;
+				};
+			};
+			UPDATE type::record($lobby) SET date_updated=$now;
+			COMMIT TRANSACTION;`,
+			map[string]interface{}{"lobby": id, "user": user.ModelID(), "now": time.Now().UTC().Format(time.RFC3339)},
+		); err != nil {
+			return err
+		}
+		lobby, err := GetLobby(id)
+		if err != nil || lobby == nil || len(lobby.Lobby_Users) > 0 || lobby.Lobby_Server != nil {
+			return err
+		}
+		return DelLobby(id, lobby)
+	})
+	if err != nil {
+		return err
+	}
+	if !held {
+		return fmt.Errorf("lobby busy; retry leaving")
+	}
+	return nil
+}
+
 func PutLobby(body *dbtype.Lobby, app *dbtype.Application, user *dbtype.User) (*dbtype.Lobby, error) {
 	if body == nil || app == nil || app.ID == nil {
 		return nil, fmt.Errorf("missing lobby or application")

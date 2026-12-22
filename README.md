@@ -76,6 +76,12 @@ setup messages and need these optional settings:
   short-lived coturn REST credentials from the shared secret;
   `docker/coturn/turnserver.conf` is a sample coturn configuration.
 
+A private lobby opens by its invitation code alone: `POST /api/lobby/join` with
+`{"code","app"}` (at least 6 characters, 20 tries a minute for one address).
+`POST /api/lobby/:id/leave` ends the caller's membership; a host that leaves hands
+the lobby to another member, and the last to leave closes it. `POST /auth/lobby`
+with a valid player token returns a fresh one for the same player.
+
 A lobby socket frame `{"type":"signal","to":"<member key>","data":...}` reaches only
 that member, as `{"type":"signal","from":"<member key>","data":...}`, and is never
 stored in the lobby history. Browsers pass their token as the socket's second

@@ -117,6 +117,38 @@ func Handle_JoinLobby(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "success", "data": lobby})
 }
 
+// Handle_JoinLobbyByCode joins an application's private lobby by its invitation
+// code alone.
+func Handle_JoinLobbyByCode(c fiber.Ctx) error {
+	var dto struct {
+		Code string `json:"code" form:"code"`
+		App  string `json:"app" form:"app"`
+	}
+	if err := c.Bind().Body(&dto); err != nil {
+		return fiber.ErrBadRequest
+	}
+	user := c.Locals("user").(*dbtype.User)
+	app, err := repository.SelApplication(&dbtype.Application{Guid: dto.App, Name: dto.App})
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "error", "message": "Error joining lobby: " + err.Error()})
+	}
+	lobby, err := repository.JoinLobbyByCode(app, user, dto.Code)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "error", "message": "Error joining lobby: " + err.Error()})
+	}
+	redactLobbyCode(lobby, user)
+	return c.JSON(fiber.Map{"status": "success", "data": lobby})
+}
+
+// Handle_LeaveLobby ends the caller's own membership.
+func Handle_LeaveLobby(c fiber.Ctx) error {
+	user := c.Locals("user").(*dbtype.User)
+	if err := repository.LeaveLobby(c.Params("id"), user); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "error", "message": "Error leaving lobby: " + err.Error()})
+	}
+	return c.JSON(fiber.Map{"status": "success"})
+}
+
 // Handle_HostLobby
 func Handle_HostLobby(c fiber.Ctx) error {
 	dto := new(HostLobbyRequestDTO)
