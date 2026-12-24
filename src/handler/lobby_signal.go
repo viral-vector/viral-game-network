@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 	dbtype "viral-game-network/src/database/type"
@@ -22,15 +24,20 @@ const (
 )
 
 // Per-socket rates (messages per second) and bursts. Candidate gathering sends
-// signals in bursts; chat is human paced.
+// signals in bursts. Chat's are a deployment's own (chatLimit): games also send
+// their moves and ready states through it.
+const (
+	LobbyChatRate    = 20.0
+	LobbyChatBurst   = 40.0
+	LobbySignalRate  = 50.0
+	LobbySignalBurst = 200.0
+)
+
 var (
-	LobbyChatRate     = 5.0
-	LobbyChatBurst    = 10.0
-	LobbySignalRate   = 50.0
-	LobbySignalBurst  = 200.0
 	errSignalTo       = errors.New("signal needs a recipient")
 	errSignalData     = errors.New("signal needs data")
 	errSignalNotFrame = errors.New("not a signal frame")
+	errSignalFields   = errors.New("signal has a field of the wrong type")
 )
 
 // memberKey addresses a member's signals: the user's bare record key, which
@@ -64,12 +71,18 @@ func lobbySignalChannel(lobbyID, member string) string {
 	return "lobby:" + lobbyID + ":signal:" + member
 }
 
-// parseSignal reads a signal frame; errSignalNotFrame means the frame is chat.
+// parseSignal reads a signal frame; errSignalNotFrame means the frame is chat. A
+// malformed signal is an error, never chat: chat goes to everyone and is stored.
 func parseSignal(raw []byte) (signalFrame, error) {
-	var frame signalFrame
-	trimmed := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(trimmed, "{") || json.Unmarshal(raw, &frame) != nil || frame.Type != "signal" {
+	var kind struct {
+		Type any `json:"type"`
+	}
+	if json.Unmarshal(raw, &kind) != nil || kind.Type != "signal" {
 		return signalFrame{}, errSignalNotFrame
+	}
+	var frame signalFrame
+	if json.Unmarshal(raw, &frame) != nil {
+		return signalFrame{}, errSignalFields
 	}
 	if frame.To == "" {
 		return signalFrame{}, errSignalTo
@@ -105,6 +118,18 @@ func (b *tokenBucket) allow(now time.Time) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// chatLimit is the deployment's chat rate and burst per socket
+// (VNET_LOBBY_CHAT_RATE, VNET_LOBBY_CHAT_BURST).
+func chatLimit() (rate, burst float64) {
+	above := func(name string, fallback float64) float64 {
+		if value, err := strconv.ParseFloat(os.Getenv(name), 64); err == nil && value >= 1 && value <= 1000 {
+			return value
+		}
+		return fallback
+	}
+	return above("VNET_LOBBY_CHAT_RATE", LobbyChatRate), above("VNET_LOBBY_CHAT_BURST", LobbyChatBurst)
 }
 
 // socketProtocolToken reads a player token a browser sends as a WebSocket

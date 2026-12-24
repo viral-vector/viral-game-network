@@ -48,6 +48,84 @@ func TestJoinLobbyByCode(t *testing.T) {
 	}
 }
 
+// Of two lobbies with one code, the first that set it: a copied code gets no guests,
+// however old the copying lobby is.
+func TestJoinLobbyByCopiedCode(t *testing.T) {
+	support.Storage(t)
+	app, users := lobbyFixture(t, "one", "Thief", "Host", "Guest", "Late")
+	open := func(host *dbtype.User) *dbtype.Lobby {
+		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lobby
+	}
+	setCode := func(lobby *dbtype.Lobby, code string) {
+		private := true
+		if _, err := PatchLobby(lobby.ModelID(), &LobbyPatch{Private: &private, Code: &code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	thief, room := open(users[0]), open(users[1])
+	setCode(room, "ABC234")
+	setCode(thief, "ABC234")
+	// Set again as it is: the host's claim keeps its time.
+	setCode(room, "ABC234")
+	if joined, err := JoinLobbyByCode(app, users[2], "ABC234"); err != nil || joined.ModelID() != room.ModelID() {
+		t.Fatalf("a copied code took the guest: %+v %v", joined, err)
+	}
+	setCode(room, "NEW567")
+	if joined, err := JoinLobbyByCode(app, users[3], "NEW567"); err != nil || joined.ModelID() != room.ModelID() {
+		t.Fatalf("a changed code: %+v %v", joined, err)
+	}
+}
+
+// hostOf is the lobby's host, "" for none (GetLobby then gives a blank record).
+func hostOf(lobby *dbtype.Lobby) string {
+	if lobby.Lobby_Host == nil {
+		return ""
+	}
+	return lobby.Lobby_Host.ModelID()
+}
+
+// The first to join a lobby its host has left empty takes their place; a lobby made
+// without a host keeps none.
+func TestJoinEmptyLobby(t *testing.T) {
+	support.Storage(t)
+	app, users := lobbyFixture(t, "one", "Host", "Next", "Third")
+	lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A game server keeps the lobby open.
+	server, err := PutServer(&dbtype.Server{Name: "Server", Guid: "server", Status: "Pending", Port: 30000}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkLobbyServer(lobby, server); err != nil {
+		t.Fatal(err)
+	}
+	if err := LeaveLobby(lobby.ModelID(), users[0]); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := GetLobby(lobby.ModelID()); err != nil || empty == nil || hostOf(empty) != "" {
+		t.Fatalf("empty lobby: %+v %v", empty, err)
+	}
+	for _, user := range users[1:] {
+		joined, err := JoinLobby(lobby.ModelID(), user, "")
+		if err != nil || hostOf(joined) != users[1].ModelID() {
+			t.Fatalf("%s joined: %+v %v", user.Name, joined, err)
+		}
+	}
+	public, err := PutLobby(&dbtype.Lobby{Name: "Public"}, app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := JoinLobby(public.ModelID(), users[2], ""); err != nil || hostOf(joined) != "" {
+		t.Fatalf("a lobby made without a host got one: %+v %v", joined, err)
+	}
+}
+
 func TestLeaveLobby(t *testing.T) {
 	support.Storage(t)
 	app, users := lobbyFixture(t, "one", "Host", "First", "Second", "Stranger")

@@ -172,13 +172,18 @@ func serve_routes(app *fiber.App) {
 	grp_lobby := gapi.Group("/lobby")
 	grp_lobby.Get("", handler.Handle_AllLobby).Name("lobby/all")
 	grp_lobby.Post("/host", handler.Handle_HostLobby).Name("lobby/host")
-	// A code alone opens a lobby: few guesses.
-	grp_lobby.Post("/join", limiter.New(limiter.Config{
+	// A code opens a private lobby: few wrong guesses from one address, by either
+	// route. Joins that work do not count, so many may play behind one address.
+	codeGuesses := limiter.New(limiter.Config{
 		Max: 20, Expiration: time.Minute, LimiterMiddleware: limiter.SlidingWindow{},
+		SkipSuccessfulRequests: true,
+		// Any body may carry a code, however its field is spelled or escaped.
+		Next:         func(c fiber.Ctx) bool { return len(c.Body()) == 0 },
 		KeyGenerator: func(c fiber.Ctx) string { return "lobby-code:" + c.IP() },
 		Storage:      redis.New(redis.Config{URL: "redis://:" + os.Getenv("CACHE_PASSWORD") + "@" + os.Getenv("CACHE_ENDPOINT") + "/0"}),
-	}), handler.Handle_JoinLobbyByCode).Name("lobby/join-by-code")
-	grp_lobby.Post("/:id/join", handler.Handle_JoinLobby).Name("lobby/join")
+	})
+	grp_lobby.Post("/join", codeGuesses, handler.Handle_JoinLobbyByCode).Name("lobby/join-by-code")
+	grp_lobby.Post("/:id/join", codeGuesses, handler.Handle_JoinLobby).Name("lobby/join")
 	grp_lobby.Post("/:id/leave", handler.Handle_LeaveLobby).Name("lobby/leave")
 	grp_lobby.Get("/:id/socket", middleware.Lobby_Read, websocket.New(handler.Handle_SocketLobby, websocket.Config{
 		Subprotocols: []string{handler.LobbySocketProtocol},

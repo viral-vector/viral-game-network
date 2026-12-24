@@ -46,7 +46,7 @@ services:
   # (docker/coturn/turnserver.conf) it relays between private addresses: here both
   # players' relayed ends are this container's own.
   relay:
-    image: coturn/coturn:4.6.3-alpine
+    image: coturn/coturn:4.19.2
     command:
       - -n
       - --listening-port=3478

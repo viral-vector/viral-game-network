@@ -252,9 +252,12 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			return
 		}
 	}
-	// Signals sent to this member from now on reach it.
-	if err := send([]byte(LobbyReadyFrame)); err != nil {
-		return
+	// Signals sent to this member from now on reach it. Only clients that speak the
+	// subprotocol know this frame.
+	if conn.Subprotocol() == LobbySocketProtocol {
+		if err := send([]byte(LobbyReadyFrame)); err != nil {
+			return
+		}
 	}
 
 	// WebSocket connections allow only one writer at a time.
@@ -291,11 +294,15 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		<-done
 	}()
 
-	chatBucket := newTokenBucket(LobbyChatRate, LobbyChatBurst, time.Now())
+	chatRate, chatBurst := chatLimit()
+	chatBucket := newTokenBucket(chatRate, chatBurst, time.Now())
 	signalBucket := newTokenBucket(LobbySignalRate, LobbySignalBurst, time.Now())
+	// Every frame counts here, refused ones too: each costs database queries. A
+	// client past both limits together is flooding, and its socket closes.
+	frameBucket := newTokenBucket(chatRate+LobbySignalRate, chatBurst+LobbySignalBurst, time.Now())
 	for {
 		_, message, err := conn.ReadMessage()
-		if err != nil {
+		if err != nil || !frameBucket.allow(time.Now()) {
 			return
 		}
 		if authorize() != nil {

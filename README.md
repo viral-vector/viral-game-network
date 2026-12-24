@@ -77,10 +77,14 @@ setup messages and need these optional settings:
 - `VNET_STUN_URLS`, `VNET_TURN_URLS`, `VNET_TURN_SECRET`, `VNET_TURN_TTL`: the ICE
   servers `GET /api/lobby/:id/ice` returns to lobby members. TURN credentials are
   short-lived coturn REST credentials from the shared secret;
-  `docker/coturn/turnserver.conf` is a sample coturn configuration.
+  `docker/coturn/turnserver.conf` is a sample coturn configuration. Use coturn 4.16.0
+  or later, set `external-ip` when the machine is behind NAT, and `cert` and `pkey`
+  for `turns:` URLs. Every guest can get credentials, so keep its quotas.
 
 A private lobby opens by its invitation code alone: `POST /api/lobby/join` with
-`{"code","app"}` (at least 6 characters, 20 tries a minute for one address).
+`{"code","app"}` (at least 6 characters). Wrong codes are limited to 20 a minute for
+one address, here and on `/api/lobby/:id/join`. Of two lobbies with one code, it
+opens the first that set it.
 `POST /api/lobby/:id/leave` ends the caller's membership; a host that leaves hands
 the lobby to another member, and the last to leave closes it. `POST /auth/lobby`
 with a valid player token returns a fresh one for the same player.
@@ -88,8 +92,14 @@ with a valid player token returns a fresh one for the same player.
 A lobby socket frame `{"type":"signal","to":"<member key>","data":...}` reaches only
 that member, as `{"type":"signal","from":"<member key>","data":...}`, and is never
 stored in the lobby history. Browsers pass their token as the socket's second
-subprotocol: `new WebSocket(url, ["vgn", token])`. After the history replay the socket sends
-`{"type":"ready"}`: signals to the member reach it from then on.
+subprotocol: `new WebSocket(url, ["vgn", token])`. A socket opened that way gets
+`{"type":"ready"}` after the history replay: signals to the member reach it from then on.
+
+Limits on every lobby socket, also for games that only chat: frames up to 16 KiB,
+chat messages up to 4096 bytes, 20 a second with bursts of 40
+(`VNET_LOBBY_CHAT_RATE`, `VNET_LOBBY_CHAT_BURST`), 50 signals a second with bursts
+of 200. A message over a limit is dropped with an `{"error":...}` reply; a socket
+past both limits together is closed.
 
 Schedule recurring workers using the same image and service configuration, with
 `VNET_JOB_NAME` set to `monitoring`, `lobby_server_provisioner`,

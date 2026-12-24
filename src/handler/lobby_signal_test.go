@@ -16,6 +16,12 @@ func TestParseSignalFrames(t *testing.T) {
 			t.Fatalf("%q read as a signal: %v", chat, err)
 		}
 	}
+	// A malformed signal is refused: as chat it would go to everyone and be stored.
+	for _, bad := range []string{`{"type":"signal","to":5,"data":{"sdp":"v=0"}}`, `{"type":"signal","to":["User:b"],"data":{}}`} {
+		if _, err := parseSignal([]byte(bad)); err != errSignalFields {
+			t.Fatalf("%s: %v", bad, err)
+		}
+	}
 	if _, err := parseSignal([]byte(`{"type":"signal","data":{}}`)); err != errSignalTo {
 		t.Fatalf("missing recipient: %v", err)
 	}
@@ -63,6 +69,15 @@ func TestTokenBucketRateAndBurst(t *testing.T) {
 	}
 	if allowed != 10 {
 		t.Fatalf("refill capped at burst: %d", allowed)
+	}
+}
+
+func TestChatLimitFromEnvironment(t *testing.T) {
+	for value, want := range map[string]float64{"": LobbyChatRate, "60": 60, "0": LobbyChatRate, "-3": LobbyChatRate, "NaN": LobbyChatRate, "fast": LobbyChatRate, "1e9": LobbyChatRate} {
+		t.Setenv("VNET_LOBBY_CHAT_RATE", value)
+		if rate, burst := chatLimit(); rate != want || burst != LobbyChatBurst {
+			t.Fatalf("%q: %v a second, burst %v", value, rate, burst)
+		}
 	}
 }
 

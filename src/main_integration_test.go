@@ -20,7 +20,6 @@ import (
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
-	"viral-game-network/src/handler"
 	"viral-game-network/src/ministration"
 	"viral-game-network/tests/support"
 )
@@ -298,9 +297,6 @@ func TestLobbySocketReplaysHistoryAndBroadcastsMessages(t *testing.T) {
 	if err := json.Unmarshal(message, &history); err != nil || history.Body != "Earlier message" {
 		t.Fatalf("history: %s %v", message, err)
 	}
-	if _, message, err = connection.ReadMessage(); err != nil || string(message) != handler.LobbyReadyFrame {
-		t.Fatalf("ready frame: %s %v", message, err)
-	}
 	if err := connection.WriteMessage(websocket.TextMessage, []byte("Hi")); err != nil {
 		t.Fatal(err)
 	}
@@ -433,14 +429,8 @@ func TestLobbySocketRevokesDepartedMembership(t *testing.T) {
 			}
 			defer connection.Close()
 			connection.SetReadDeadline(time.Now().Add(3 * time.Second))
-			for {
-				_, raw, err := connection.ReadMessage()
-				if err != nil {
-					t.Fatal("socket did not finish replay", err)
-				}
-				if string(raw) == handler.LobbyReadyFrame {
-					break
-				}
+			if _, _, err := connection.ReadMessage(); err != nil {
+				t.Fatal("socket did not finish replay", err)
 			}
 			if err := repository.UnlinkLobbyUser(room, user); err != nil {
 				t.Fatal(err)

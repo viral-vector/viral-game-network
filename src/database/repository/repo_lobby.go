@@ -189,6 +189,9 @@ func patchLobbyTransaction(id string, patch *LobbyPatch) (*dbtype.Lobby, error) 
 		fields["private"] = *patch.Private
 	}
 	if patch.Code != nil {
+		if current.Code != *patch.Code {
+			fields["date_code"] = codeTime()
+		}
 		current.Code = *patch.Code
 		fields["code"] = *patch.Code
 	}
@@ -223,7 +226,9 @@ func patchLobbyTransaction(id string, patch *LobbyPatch) (*dbtype.Lobby, error) 
 }
 
 // JoinLobby checks capacity and the invitation inside the same transaction as
-// membership replacement. Existing members keep their role when retrying a join.
+// membership replacement. Existing members keep their role when retrying a join;
+// the first into a lobby whose host has gone (Lobby_Host still names them) takes
+// their place. A lobby made without one stays so.
 func JoinLobby(id string, user *dbtype.User, code string) (*dbtype.Lobby, error) {
 	if !strings.HasPrefix(id, "Lobby:") || len(id) <= len("Lobby:") {
 		return nil, fmt.Errorf("invalid lobby ID")
@@ -262,7 +267,14 @@ func joinLobbyTransaction(id string, user *dbtype.User, code string) (*dbtype.Lo
   LET $capacity = type::int($app.lobby_max_players);
   IF $capacity <= 0 OR array::len($members) >= $capacity { THROW 'Lobby is full'; };
   DELETE FROM Lobby_Users WHERE out=type::record($user);
-  RELATE (type::record($lobby))->Lobby_Users->(type::record($user)) CONTENT {user_type:'user'};
+  LET $hosted = SELECT * FROM Lobby_Host WHERE in=type::record($lobby);
+  IF array::len($hosted) > 0 AND array::len($members[WHERE user_type='host']) = 0 {
+   DELETE FROM Lobby_Host WHERE in=type::record($lobby) OR out=type::record($user);
+   RELATE (type::record($lobby))->Lobby_Host->(type::record($user));
+   RELATE (type::record($lobby))->Lobby_Users->(type::record($user)) CONTENT {user_type:'host'};
+  } ELSE {
+   RELATE (type::record($lobby))->Lobby_Users->(type::record($user)) CONTENT {user_type:'user'};
+  };
   UPDATE type::record($lobby) SET date_updated=$now;
  };
  COMMIT TRANSACTION;`, map[string]interface{}{
@@ -278,8 +290,14 @@ func joinLobbyTransaction(id string, user *dbtype.User, code string) (*dbtype.Lo
 // shorter one would be guessed.
 const MinJoinCodeLength = 6
 
-// JoinLobbyByCode joins the application's newest private lobby with this
-// invitation code, so a player types the code alone.
+// codeTime stamps the moment a lobby's code was set, in a form that sorts as text.
+func codeTime() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
+
+// JoinLobbyByCode joins the application's private lobby with this invitation
+// code, so a player types the code alone. Of several, the first that set it: who
+// copies a code they were given gets none of its guests.
 func JoinLobbyByCode(app *dbtype.Application, user *dbtype.User, code string) (*dbtype.Lobby, error) {
 	if app == nil || app.ID == nil {
 		return nil, fmt.Errorf("missing application")
@@ -290,7 +308,7 @@ func JoinLobbyByCode(app *dbtype.Application, user *dbtype.User, code string) (*
 	lobbies, err := database.Query[dbtype.Lobby](`
 		SELECT * FROM Lobby WHERE private=true AND code=$code
 		AND ->Lobby_Application.out CONTAINS type::record($app)
-		ORDER BY date_created DESC LIMIT 1;`,
+		ORDER BY date_code ASC, date_created ASC LIMIT 1;`,
 		map[string]interface{}{"code": code, "app": app.ModelID()})
 	if err != nil {
 		return nil, err
@@ -301,7 +319,7 @@ func JoinLobbyByCode(app *dbtype.Application, user *dbtype.User, code string) (*
 	return JoinLobby(lobbies[0].ModelID(), user, code)
 }
 
-// LeaveLobby ends a membership. A host that leaves hands the lobby to its
+// LeaveLobby ends a membership. A host that leaves hands the lobby to
 // another member; the last to leave closes it, unless a game server still runs.
 func LeaveLobby(id string, user *dbtype.User) error {
 	if !strings.HasPrefix(id, "Lobby:") || len(id) <= len("Lobby:") || user == nil || user.ID == nil {
@@ -317,9 +335,9 @@ func LeaveLobby(id string, user *dbtype.User) error {
 			IF $me = NONE { THROW 'Not a lobby member'; };
 			DELETE FROM Lobby_Users WHERE in=type::record($lobby) AND out=type::record($user);
 			IF $me.user_type = 'host' {
-				DELETE FROM Lobby_Host WHERE in=type::record($lobby);
 				LET $next = array::first(SELECT * FROM Lobby_Users WHERE in=type::record($lobby));
 				IF $next != NONE {
+					DELETE FROM Lobby_Host WHERE in=type::record($lobby);
 					UPDATE Lobby_Users SET user_type='host' WHERE in=type::record($lobby) AND out=$next.out;
 					LET $heir = $next.out;
 					RELATE (type::record($lobby))->Lobby_Host->$heir;
@@ -370,7 +388,7 @@ func PutLobby(body *dbtype.Lobby, app *dbtype.Application, user *dbtype.User) (*
 		"lobby": id, "app": app.ModelID(),
 		"fields": map[string]interface{}{
 			"name": name, "guid": guid, "date_created": now, "date_updated": now,
-			"private": body.Private, "code": body.Code,
+			"private": body.Private, "code": body.Code, "date_code": codeTime(),
 		},
 	}
 	if user != nil {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 	"viral-game-network/src/auth"
@@ -17,6 +19,7 @@ import (
 	"viral-game-network/tests/support"
 
 	"github.com/fasthttp/websocket"
+	"github.com/gofiber/fiber/v3"
 )
 
 // A signal reaches only its recipient, is never stored in the lobby history,
@@ -25,6 +28,8 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 	redis := support.Storage(t)
 	t.Setenv("CACHE_ENDPOINT", redis.Addr())
 	t.Setenv("VNET_TOKEN_EXPIRE", "60")
+	t.Setenv("VNET_LOBBY_CHAT_RATE", "1")
+	t.Setenv("VNET_LOBBY_CHAT_BURST", "1")
 	player := func(name string) (*dbtype.User, string) {
 		user, err := repository.PutUser(&dbtype.User{Name: name})
 		if err != nil {
@@ -80,9 +85,12 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 			t.Fatalf("subprotocol not selected: %q", response.Header.Get("Sec-WebSocket-Protocol"))
 		}
 		t.Cleanup(func() { connection.Close() })
-		connection.SetReadDeadline(time.Now().Add(3 * time.Second))
-		if _, message, err := connection.ReadMessage(); err != nil || string(message) != handler.LobbyReadyFrame {
-			t.Fatalf("ready frame: %s %v", message, err)
+		// Only a client that speaks the subprotocol is told; the others hear chat alone.
+		if header == nil {
+			connection.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if _, message, err := connection.ReadMessage(); err != nil || string(message) != handler.LobbyReadyFrame {
+				t.Fatalf("ready frame: %s %v", message, err)
+			}
 		}
 		return connection
 	}
@@ -125,4 +133,101 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 	if _, message, err = hostSocket.ReadMessage(); err != nil || string(message) != `{"error":"Bad signal: signal needs a recipient"}` {
 		t.Fatalf("bad signal: %s %v", message, err)
 	}
+
+	// A flood of refused frames closes the socket.
+	hostSocket.SetReadDeadline(time.Now().Add(20 * time.Second))
+	go func() {
+		for range 5000 {
+			if hostSocket.WriteMessage(websocket.TextMessage, []byte(bad)) != nil {
+				return
+			}
+		}
+	}()
+	for {
+		if _, _, err := hostSocket.ReadMessage(); err != nil {
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+				t.Fatal("a flooding socket stays open")
+			}
+			break
+		}
+	}
+}
+
+// Wrong codes are few a minute, by either route; joins that work do not count.
+func TestCodeGuessesAreLimited(t *testing.T) {
+	redis := support.Storage(t)
+	t.Setenv("CACHE_ENDPOINT", redis.Addr())
+	t.Setenv("VNET_TOKEN_EXPIRE", "60")
+	user := func(name string) (*dbtype.User, string) {
+		made, err := repository.PutUser(&dbtype.User{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := auth.GenerateToken(name, made.ModelID(), auth.UserAudience)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return made, token
+	}
+	host, _ := user("Host")
+	_, guest := user("Guest")
+	game, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := repository.PutLobby(&dbtype.Lobby{Name: "Room", Private: true, Code: "ABC234"}, game, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp("../views", "../public")
+	defer app.Shutdown()
+	post := func(path, body string) int {
+		request := httptest.NewRequest("POST", path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Viral-Game-Network-Token", guest)
+		response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	for i := range 30 {
+		if status := post("/api/lobby/join", `{"code":"ABC234","app":"game"}`); status != 200 {
+			t.Fatalf("join %d: status %d", i, status)
+		}
+	}
+	refused := 0
+	for i := range 25 {
+		// However the field is written, it is a guess.
+		path, body := "/api/lobby/"+room.ModelID()+"/join", []string{`{"code":"WRONG1"}`, `{"CODE":"WRONG1"}`, `{"\u0063ode":"WRONG1"}`}[i%3]
+		if i%2 == 0 {
+			path, body = "/api/lobby/join", `{"code":"WRONG1","app":"game"}`
+		}
+		// A member's own lobby takes no code: leave it first.
+		if i == 0 {
+			if err := repository.LeaveLobby(room.ModelID(), mustUser(t, guest)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if post(path, body) == 429 {
+			refused++
+		}
+	}
+	if refused != 5 {
+		t.Fatalf("%d of 25 wrong codes refused, want the last 5", refused)
+	}
+}
+
+func mustUser(t *testing.T, token string) *dbtype.User {
+	t.Helper()
+	claims, err := auth.ValidateTokenFor(token, auth.UserAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := repository.GetUser(claims.Subject)
+	if err != nil || user == nil {
+		t.Fatal("no user", err)
+	}
+	return user
 }
