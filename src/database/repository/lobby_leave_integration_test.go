@@ -5,6 +5,8 @@ package repository
 import (
 	"fmt"
 	"testing"
+	"time"
+	"viral-game-network/src/database"
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/tests/support"
 )
@@ -123,6 +125,39 @@ func TestJoinEmptyLobby(t *testing.T) {
 	}
 	if joined, err := JoinLobby(public.ModelID(), users[2], ""); err != nil || hostOf(joined) != "" {
 		t.Fatalf("a lobby made without a host got one: %+v %v", joined, err)
+	}
+}
+
+// Play keeps a lobby open, but not one past the oldest age.
+func TestTouchPlayedLobby(t *testing.T) {
+	support.Storage(t)
+	app, users := lobbyFixture(t, "one", "Host")
+	lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const long = "2020-01-01T00:00:00Z"
+	set := func(created string) {
+		if _, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$old, date_created=$created;`, map[string]interface{}{"id": lobby.ModelID(), "old": long, "created": created}); err != nil {
+			t.Fatal(err)
+		}
+		if err := TouchPlayedLobby(lobby.ModelID(), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(time.Now().Add(-time.Minute).UTC().Format(time.RFC3339))
+	if now, err := GetLobby(lobby.ModelID()); err != nil || now.Date_Updated == long {
+		t.Fatalf("a played lobby was left to expire: %+v %v", now, err)
+	}
+	set(time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339))
+	if now, err := GetLobby(lobby.ModelID()); err != nil || now.Date_Updated != long {
+		t.Fatalf("a lobby stays open for ever: %+v %v", now, err)
+	}
+	if err := TouchPlayedLobby("Lobby:gone", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := GetLobby("Lobby:gone"); err != nil || gone != nil {
+		t.Fatalf("a heartbeat made a lobby: %+v %v", gone, err)
 	}
 }
 

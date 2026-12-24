@@ -70,7 +70,7 @@ func TestServerPodLifecycle(t *testing.T) {
 	if err := CreateNameSpace(); err != nil {
 		t.Fatal("namespace creation is not idempotent", err)
 	}
-	pod, err := CreateServerPod("game", node, 30000, 4000, "game:1", []string{"server"}, map[string]string{"LOBBY_ID": "Lobby:game"})
+	pod, err := CreateServerPod("game", node, 30000, 4000, "game:1", []string{"server"}, map[string]string{"LOBBY_ID": "Lobby:game"}, v1.ResourceRequirements{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestAddingLabelsWithoutConfigurationReturnsError(t *testing.T) {
 func TestServerPodUsesActualNodeHostnameLabel(t *testing.T) {
 	node := &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-resource", Labels: map[string]string{"kubernetes.io/hostname": "worker-host"}}}
 	fakeCluster(t, node)
-	pod, err := CreateServerPod("game", node, 30000, 4000, "game:1", nil, nil)
+	pod, err := CreateServerPod("game", node, 30000, 4000, "game:1", nil, nil, v1.ResourceRequirements{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestServerPodRejectsMissingNodeAndInvalidPorts(t *testing.T) {
 		{&v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}, 0, 4000},
 		{&v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}, 30000, 65536},
 	} {
-		if _, err := CreateServerPod("game", input.node, input.host, input.game, "game:1", nil, nil); err == nil {
+		if _, err := CreateServerPod("game", input.node, input.host, input.game, "game:1", nil, nil, v1.ResourceRequirements{}); err == nil {
 			t.Fatal("invalid pod placement accepted")
 		}
 	}

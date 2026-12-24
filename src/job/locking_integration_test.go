@@ -26,7 +26,7 @@ func TestProvisioningSerializesPortReservation(t *testing.T) {
 	client := fake.NewSimpleClientset(&v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}})
 	k8.ConfigureClient(client)
 	t.Cleanup(func() { k8.ConfigureClient(nil) })
-	app, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	app, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -106,6 +106,19 @@ Schedule recurring workers using the same image and service configuration, with
 `lobby_server_stewardship`, or `lobby_stewardship`. Each worker invocation runs
 once and exits; the web container does not run them automatically.
 
+A game gets servers only when its **Servers** setting in the admin panel says "One for
+each lobby"; games of before this setting have none until you switch it on. Each
+server is held to the game's CPU and memory (default 1 CPU, 1 GiB). A server that
+crashes, does not start within three minutes, or stops reporting for one minute is
+ended and made anew, after a wait that doubles from two seconds; after five failures
+in a row the lobby gets no more, and its members are told `Server:Unavailable`. A
+server that reported and then ended by itself is no failure. The
+lobby's `server_error` says why. `.env.example` lists these limits.
+
+A server reports with `GET /api/host/:id/tick`, every 10 to 20 seconds. That also
+keeps its lobby from expiring, for up to 12 hours; a server nobody plays on should
+send `?players=0`, so that its lobby can.
+
 For game-server provisioning, create the `vgn-app` namespace and give the backend
 Kubernetes credentials that can manage game pods and read nodes and pods across
 namespaces. Run the image in Kubernetes with a service account, or mount a readable

@@ -20,6 +20,24 @@ type Application struct {
 	Command           string           `json:"command,omitempty" form:"command,label:Command,type:text,required:false"`
 	Lobby_Max_Players string           `json:"lobby_max_players,omitempty" form:"lobby_max_players,label:Lobby Players,type:number,required:true"`
 	Lobby_Max_Persist string           `json:"lobby_max_persist,omitempty" form:"lobby_max_persist,label:Lobby Persist (minutes),type:number,required:true"`
+	// Server_Mode says whether each lobby gets a game server (ServerModes); unset: none.
+	Server_Mode string `json:"server_mode,omitempty" form:"server_mode,label:Servers,type:choice,required:false"`
+	// What one server may use, as Kubernetes quantities; unset: the deployment's default.
+	Server_Cpu    string `json:"server_cpu,omitempty" form:"server_cpu,label:Server CPU (1 or 500m),type:text,required:false"`
+	Server_Memory string `json:"server_memory,omitempty" form:"server_memory,label:Server Memory (512Mi or 1Gi),type:text,required:false"`
+}
+
+const (
+	// ServerModeNone: players host, or the game needs no server.
+	ServerModeNone = "none"
+	// ServerModeDedicated: every lobby gets its own server.
+	ServerModeDedicated = "dedicated"
+)
+
+// ServerModes are the values Server_Mode may have, with their names in the admin panel.
+var ServerModes = []map[string]string{
+	{"value": ServerModeNone, "label": "None"},
+	{"value": ServerModeDedicated, "label": "One for each lobby"},
 }
 
 func (n Application) ModelID() string {

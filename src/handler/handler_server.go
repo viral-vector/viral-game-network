@@ -1,6 +1,10 @@
 package handler
 
 import (
+	"log"
+	"os"
+	"strconv"
+	"time"
 	"viral-game-network/src/auth"
 	"viral-game-network/src/database/repository"
 	"viral-game-network/src/ministration"
@@ -54,6 +58,16 @@ func Handle_RefreshServerToken(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "success", "access_token": token})
 }
 
+// lobbyMaxAge is the longest heartbeats keep a lobby open (VNET_LOBBY_MAX_HOURS):
+// a server may report play for ever.
+func lobbyMaxAge() time.Duration {
+	hours, err := strconv.Atoi(os.Getenv("VNET_LOBBY_MAX_HOURS"))
+	if err != nil || hours < 1 {
+		hours = 12
+	}
+	return time.Duration(hours) * time.Hour
+}
+
 // Handle_HostTick
 func Handle_TickHost(c fiber.Ctx) error {
 	lobby, err := repository.GetLobby(c.Params("id"))
@@ -74,6 +88,14 @@ func Handle_TickHost(c fiber.Ctx) error {
 			"status":  "error",
 			"message": "Error fetching server " + lobby.Lobby_Server.ID.String(),
 		})
+	}
+
+	// A server that is played on keeps its lobby open; one that says it is empty
+	// (players=0) leaves it to expire as before.
+	if c.Query("players") != "0" {
+		if err := repository.TouchPlayedLobby(lobby.ModelID(), lobbyMaxAge()); err != nil {
+			log.Printf("[Handle_TickHost]ERROR: keeping lobby %s open: %v", lobby.ModelID(), err)
+		}
 	}
 
 	// Notify Lobby Users

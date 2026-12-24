@@ -6,6 +6,7 @@ import (
 	"math"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/k8"
 	form_builder "viral-game-network/src/utils/form_builder"
 	"viral-game-network/src/utils/pagination"
 	struct_merge "viral-game-network/src/utils/struct_merge"
@@ -34,16 +35,34 @@ func Handle_Applications(c fiber.Ctx) error {
 	})
 }
 
-func Handle_Applications_Create_View(c fiber.Ctx) error {
-	form, _ := form_builder.GenerateForm(
-		"POST",
-		"/admin/application",
-		"create",
-		dbtype.Application{},
-		"Create Application",
-		"Create Application",
-	)
+// applicationForm is the generated form with the choices of its fields.
+func applicationForm(action, mode string, application dbtype.Application, title string) *form_builder.Form {
+	form, _ := form_builder.GenerateForm("POST", action, mode, application, title, title)
 	form.Confirm = "Save Application Config?"
+	for i := range form.Fields {
+		if form.Fields[i].Name == "server_mode" {
+			form.Fields[i].Options = dbtype.ServerModes
+			if form.Fields[i].Value == "" {
+				form.Fields[i].Value = dbtype.ServerModeNone
+			}
+		}
+	}
+	return form
+}
+
+// checkServerSettings refuses what no server could be made from.
+func checkServerSettings(application *dbtype.Application) error {
+	switch application.Server_Mode {
+	case "", dbtype.ServerModeNone, dbtype.ServerModeDedicated:
+	default:
+		return fmt.Errorf("unknown server mode %q", application.Server_Mode)
+	}
+	_, err := k8.ServerResources(application.Server_Cpu, application.Server_Memory)
+	return err
+}
+
+func Handle_Applications_Create_View(c fiber.Ctx) error {
+	form := applicationForm("/admin/application", "create", dbtype.Application{}, "Create Application")
 
 	return c.Render("admin/applications", fiber.Map{
 		"form": form,
@@ -60,7 +79,11 @@ func Handle_Applications_Create_Crud(c fiber.Ctx) error {
 		})
 	}
 
-	app, err := repository.PutApplication(dto)
+	err := checkServerSettings(dto)
+	var app *dbtype.Application
+	if err == nil {
+		app, err = repository.PutApplication(dto)
+	}
 	if err != nil {
 		c.Status(fiber.StatusBadRequest)
 		return c.JSON(fiber.Map{
@@ -89,15 +112,7 @@ func Handle_Applications_Update_View(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusFound).To("/admin/applications")
 	}
 
-	form, _ := form_builder.GenerateForm(
-		"POST",
-		"/admin/application/"+application.ID.String(),
-		"update",
-		application,
-		"Update Application",
-		"Update Application",
-	)
-	form.Confirm = "Save Application Config?"
+	form := applicationForm("/admin/application/"+application.ID.String(), "update", *application, "Update Application")
 
 	return c.Render("admin/applications", fiber.Map{
 		"form": form,
@@ -138,7 +153,9 @@ func Handle_Applications_Update_Crud(c fiber.Ctx) error {
 		})
 	}
 	// Set
-	_, err = repository.SetApplication(application.ID.String(), application)
+	if err = checkServerSettings(application); err == nil {
+		_, err = repository.SetApplication(application.ID.String(), application)
+	}
 	if err != nil {
 		c.Status(fiber.StatusBadRequest)
 		return c.JSON(fiber.Map{

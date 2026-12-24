@@ -59,7 +59,10 @@ func AllLobby(count int, pager int, search string) ([]dbtype.Lobby, int, error) 
 	return lobbies, total[0].Total, nil
 }
 
-func AllLobbyNotRunning(count int, pager int) ([]dbtype.Lobby, int, error) {
+// AllLobbyNotRunning lists the lobbies that want a game server and have none
+// running, the longest waiting first: of games with dedicated servers, with tries
+// left, and not between two tries.
+func AllLobbyNotRunning(count int, pager int, maxAttempts int) ([]dbtype.Lobby, int, error) {
 	filteredQuery := `
 	SELECT * FROM (
 		SELECT *
@@ -69,9 +72,15 @@ func AllLobbyNotRunning(count int, pager int) ([]dbtype.Lobby, int, error) {
 		FROM type::table(Lobby)
 	)
 	WHERE lobby_server.status NOTINSIDE ['Running', 'Online']
+	AND lobby_application.server_mode = $mode
+	AND (server_attempts ?? 0) < $attempts
+	AND (server_next_try ?? '') <= $now
 	`
-	lQuery := filteredQuery + " ORDER BY date_created DESC, id ASC"
-	params := map[string]interface{}{}
+	lQuery := filteredQuery + " ORDER BY date_created ASC, id ASC"
+	params := map[string]interface{}{
+		"mode": dbtype.ServerModeDedicated, "attempts": maxAttempts,
+		"now": time.Now().UTC().Format(time.RFC3339),
+	}
 
 	if count > -1 {
 		lQuery = fmt.Sprintf("%s LIMIT $ct START $pg", lQuery)
@@ -88,13 +97,30 @@ func AllLobbyNotRunning(count int, pager int) ([]dbtype.Lobby, int, error) {
 	// Count the same provisioning candidates as the row query.
 	total, err := database.Query[dbtype.Total](
 		fmt.Sprintf("SELECT count() AS total FROM (%s) GROUP ALL;", filteredQuery),
-		map[string]interface{}{},
+		params,
 	)
 	if err != nil || len(total) == 0 {
 		return lobbies, 0, err
 	}
 
 	return lobbies, total[0].Total, nil
+}
+
+// SetLobbyServerFailure notes that a lobby's server failed for the `attempts`th
+// time, and when the next try may be. Call with the lobby's lifecycle lock held.
+func SetLobbyServerFailure(id string, attempts int, nextTry time.Time, reason string) error {
+	_, err := database.Query[any](`UPDATE type::record($id) SET server_attempts=$attempts, server_next_try=$next, server_error=$reason;`,
+		map[string]interface{}{"id": id, "attempts": attempts, "next": nextTry.UTC().Format(time.RFC3339), "reason": reason})
+	return err
+}
+
+// TouchPlayedLobby keeps a lobby from expiring while its server is played on. One
+// older than maxAge is left to expire: a server may report play for ever.
+func TouchPlayedLobby(id string, maxAge time.Duration) error {
+	now := time.Now().UTC()
+	_, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$now WHERE date_created >= $oldest;`,
+		map[string]interface{}{"id": id, "now": now.Format(time.RFC3339), "oldest": now.Add(-maxAge).Format(time.RFC3339)})
+	return err
 }
 
 func GetLobby(id string) (*dbtype.Lobby, error) {

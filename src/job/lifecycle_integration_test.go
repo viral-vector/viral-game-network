@@ -29,7 +29,7 @@ func TestProvisionRunningAndFailedServerLifecycle(t *testing.T) {
 	client := fake.NewSimpleClientset(node)
 	k8.ConfigureClient(client)
 	t.Cleanup(func() { k8.ConfigureClient(nil) })
-	application, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	application, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestProvisionRunningAndFailedServerLifecycle(t *testing.T) {
 
 func TestLobbyExpirationKeepsFreshRoomsAndDeletesExpiredRooms(t *testing.T) {
 	support.Storage(t)
-	app, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	app, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func lifecycleFixture(t *testing.T) (*dbtype.Lobby, *dbtype.Server, *fake.Client
 	t.Helper()
 	support.Storage(t)
 	node := &v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}, Status: v1.NodeStatus{Addresses: []v1.NodeAddress{{Type: v1.NodeExternalIP, Address: "203.0.113.10"}}}}
-	application, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	application, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "node index.js", Lobby_Max_Players: "4", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}

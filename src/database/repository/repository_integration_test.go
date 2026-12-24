@@ -29,7 +29,7 @@ func TestRepositoryLifecycle(t *testing.T) {
 	if rows, total, err := AllUser(1, 1, ""); err != nil || total != 1 || len(rows) != 1 {
 		t.Fatalf("%+v %d %v", rows, total, err)
 	}
-	app, err := PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "2", Lobby_Max_Persist: "30"})
+	app, err := PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "2", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRepositoryLifecycle(t *testing.T) {
 	if _, err := GetServerByGuid("server"); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _, err := AllLobbyNotRunning(-1, 1); err != nil || len(rows) != 1 {
+	if rows, _, err := AllLobbyNotRunning(-1, 1, 5); err != nil || len(rows) != 1 {
 		t.Fatalf("%+v %v", rows, err)
 	}
 	if err := DelServer(server.ModelID(), server); err != nil {

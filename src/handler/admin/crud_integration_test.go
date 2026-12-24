@@ -68,6 +68,39 @@ func TestPartialApplicationUpdatePreservesConfiguration(t *testing.T) {
 	}
 }
 
+// Servers can be switched on and off again, and only what a cluster can grant is saved.
+func TestApplicationServerSettings(t *testing.T) {
+	support.Storage(t)
+	application, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "image", Version: "1", Port: "4000", Command: "run game", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change            map[string]string
+		status            int
+		mode, cpu, memory string
+	}{
+		{map[string]string{"server_mode": "dedicated", "server_cpu": "500m", "server_memory": "512Mi"}, 200, "dedicated", "500m", "512Mi"},
+		{map[string]string{"server_mode": "always"}, 400, "dedicated", "500m", "512Mi"},
+		{map[string]string{"server_memory": "plenty"}, 400, "dedicated", "500m", "512Mi"},
+		{map[string]string{"server_cpu": "-1"}, 400, "dedicated", "500m", "512Mi"},
+		{map[string]string{"server_mode": "none"}, 200, "none", "500m", "512Mi"},
+	} {
+		crudRequest(t, Handle_Applications_Update_Crud, "POST", application.ModelID(), tc.change, tc.status)
+		now, err := repository.GetApplication(application.ModelID())
+		if err != nil || now.Server_Mode != tc.mode || now.Server_Cpu != tc.cpu || now.Server_Memory != tc.memory {
+			t.Fatalf("after %v: %+v %v", tc.change, now, err)
+		}
+	}
+	form := applicationForm("/", "create", dbtype.Application{}, "Create")
+	for _, field := range form.Fields {
+		if field.Name == "server_mode" && len(field.Options) == 2 && field.Value == dbtype.ServerModeNone {
+			return
+		}
+	}
+	t.Fatal("the form offers no server choice, or not none first")
+}
+
 func TestPartialAdminUpdatePreservesCredentials(t *testing.T) {
 	support.Storage(t)
 	admin, err := repository.PutAdmin(&dbtype.Admin{Name: "Admin", Email: "admin@example.invalid", Phone: "123", Password: "preserved-hash"})

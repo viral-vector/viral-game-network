@@ -13,6 +13,7 @@ import (
 	"time"
 	"viral-game-network/src/auth"
 	"viral-game-network/src/cache"
+	"viral-game-network/src/database"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/handler"
@@ -216,6 +217,51 @@ func TestCodeGuessesAreLimited(t *testing.T) {
 	}
 	if refused != 5 {
 		t.Fatalf("%d of 25 wrong codes refused, want the last 5", refused)
+	}
+}
+
+// A heartbeat keeps the lobby open, unless the server says it is empty.
+func TestHeartbeatKeepsAPlayedLobbyOpen(t *testing.T) {
+	redis := support.Storage(t)
+	t.Setenv("CACHE_ENDPOINT", redis.Addr())
+	t.Setenv("VNET_TOKEN_EXPIRE", "60")
+	game, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Version: "1", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := repository.PutLobby(&dbtype.Lobby{Name: "Room"}, game, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := repository.PutServer(&dbtype.Server{Name: "Server", Guid: "server", Status: "Running", Port: 30000}, room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.LinkLobbyServer(room, server); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.GenerateToken("server", room.ModelID(), auth.ServerAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp("../views", "../public")
+	defer app.Shutdown()
+	const long = "2020-01-01T00:00:00Z"
+	for query, kept := range map[string]bool{"": true, "?players=3": true, "?players=0": false} {
+		if _, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$old;`, map[string]interface{}{"id": room.ModelID(), "old": long}); err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("GET", "/api/host/"+room.ModelID()+"/tick"+query, nil)
+		request.Header.Set("Viral-Game-Network-Token", token)
+		response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
+		if err != nil || response.StatusCode != 200 {
+			t.Fatalf("tick %q: %+v %v", query, response, err)
+		}
+		response.Body.Close()
+		now, err := repository.GetLobby(room.ModelID())
+		if err != nil || now.Lobby_Server.Status != "Online" || (now.Date_Updated != long) != kept {
+			t.Fatalf("tick %q: %+v %v", query, now, err)
+		}
 	}
 }
 

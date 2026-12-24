@@ -67,7 +67,7 @@ func TestFilteredListTotalsMatchResults(t *testing.T) {
 
 func TestProvisioningListTotalsExcludeRunningLobbies(t *testing.T) {
 	support.Storage(t)
-	app, err := PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30"})
+	app, err := PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Port: "4000", Command: "server", Lobby_Max_Players: "4", Lobby_Max_Persist: "30", Server_Mode: dbtype.ServerModeDedicated})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestProvisioningListTotalsExcludeRunningLobbies(t *testing.T) {
 	if err := LinkLobbyServer(ready, server); err != nil {
 		t.Fatal(err)
 	}
-	rows, total, err := AllLobbyNotRunning(10, 1)
+	rows, total, err := AllLobbyNotRunning(10, 1, 5)
 	if err != nil || len(rows) != 1 || rows[0].Name != "Waiting" || total != 1 {
 		t.Fatalf("provisioning list count includes a running lobby: %+v %d %v", rows, total, err)
 	}

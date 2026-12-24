@@ -8,6 +8,7 @@ import (
 	"fmt"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -288,7 +289,7 @@ func FindOpenNodePort() (*v1.Node, int32, error) {
 		}
 	}
 	if len(available) == 0 {
-		return nil, -1, fmt.Errorf("no open node ports")
+		return nil, -1, ErrNoOpenPort
 	}
 	return selected, available[rand.Intn(len(available))], nil
 }
@@ -452,8 +453,46 @@ func LocateServerPod(label string) (*v1.Node, *v1.Pod, error) {
 	return node, pod, err
 }
 
+// ErrNoOpenPort: every node's game ports are taken.
+var ErrNoOpenPort = errors.New("no open node ports")
+
+// ServerResources is what one game server may use, as Kubernetes quantities; ""
+// takes the deployment's default (VNET_SERVER_CPU, VNET_SERVER_MEMORY). Its memory
+// is reserved whole, since a node that runs out ends servers at random; of the CPU
+// a quarter, as games rarely peak together.
+func ServerResources(cpu, memory string) (v1.ResourceRequirements, error) {
+	read := func(value, variable, fallback string) (resource.Quantity, error) {
+		if value == "" {
+			value = os.Getenv(variable)
+		}
+		if value == "" {
+			value = fallback
+		}
+		quantity, err := resource.ParseQuantity(value)
+		if err != nil || quantity.Sign() <= 0 {
+			return quantity, fmt.Errorf("server resource %q is not an amount above 0", value)
+		}
+		return quantity, nil
+	}
+	cpuLimit, err := read(cpu, "VNET_SERVER_CPU", "1")
+	if err != nil {
+		return v1.ResourceRequirements{}, err
+	}
+	memoryLimit, err := read(memory, "VNET_SERVER_MEMORY", "1Gi")
+	if err != nil {
+		return v1.ResourceRequirements{}, err
+	}
+	return v1.ResourceRequirements{
+		Limits: v1.ResourceList{v1.ResourceCPU: cpuLimit, v1.ResourceMemory: memoryLimit},
+		Requests: v1.ResourceList{
+			v1.ResourceCPU:    *resource.NewMilliQuantity(max(cpuLimit.MilliValue()/4, 1), resource.DecimalSI),
+			v1.ResourceMemory: memoryLimit,
+		},
+	}, nil
+}
+
 // Create Server Pod
-func CreateServerPod(label string, node *v1.Node, sPort int32, aPort int32, image string, command []string, env map[string]string) (*v1.Pod, error) {
+func CreateServerPod(label string, node *v1.Node, sPort int32, aPort int32, image string, command []string, env map[string]string, resources v1.ResourceRequirements) (*v1.Pod, error) {
 	clientset := getClient()
 	if clientset == nil {
 		return nil, fmt.Errorf("K8 Error: Cluster Not Running")
@@ -513,7 +552,8 @@ func CreateServerPod(label string, node *v1.Node, sPort int32, aPort int32, imag
 							Protocol:      v1.ProtocolUDP,
 						},
 					},
-					Env: envVars,
+					Env:       envVars,
+					Resources: resources,
 				},
 			},
 		},
