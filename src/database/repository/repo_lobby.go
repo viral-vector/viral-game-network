@@ -316,10 +316,8 @@ func joinLobbyTransaction(id string, user *dbtype.User, code string) (*dbtype.Lo
 // shorter one would be guessed.
 const MinJoinCodeLength = 6
 
-// codeTime stamps the moment a lobby's code was set, in a form that sorts as text.
-func codeTime() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-}
+// codeTime stamps the moment a lobby's code was set.
+func codeTime() string { return stamp(time.Now()) }
 
 // JoinLobbyByCode joins the application's private lobby with this invitation
 // code, so a player types the code alone. Of several, the first that set it: who

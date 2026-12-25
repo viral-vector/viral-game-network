@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/gameserver"
 	"viral-game-network/src/k8"
 
 	v1 "k8s.io/api/core/v1"
@@ -14,27 +15,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-func TestRetryDelayDoublesToALimit(t *testing.T) {
-	for attempts, want := range map[int]time.Duration{0: 2 * time.Second, 1: 2 * time.Second, 2: 4 * time.Second, 5: 32 * time.Second, 20: maxRetryDelay, 5000: maxRetryDelay} {
-		if got := retryDelay(attempts); got != want {
-			t.Errorf("after %d failures: %v, want %v", attempts, got, want)
-		}
-	}
-}
-
-func TestPolicyFromEnvironment(t *testing.T) {
-	t.Setenv("VNET_SERVER_START_TIMEOUT", "300")
-	t.Setenv("VNET_SERVER_HEARTBEAT_TIMEOUT", "1")
-	t.Setenv("VNET_SERVER_MAX_ATTEMPTS", "many")
-	want := serverPolicy{startTimeout: 5 * time.Minute, heartbeatTimeout: time.Minute, maxAttempts: 5}
-	if got := currentPolicy(); got != want {
-		t.Fatalf("%+v, want %+v", got, want)
-	}
-}
-
 func TestServerOver(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	policy := serverPolicy{startTimeout: 3 * time.Minute, heartbeatTimeout: time.Minute, maxAttempts: 5}
+	policy := gameserver.Policy{StartTimeout: 3 * time.Minute, HeartbeatTimeout: time.Minute, MaxAttempts: 5}
 	for name, tc := range map[string]struct {
 		phase    v1.PodPhase
 		age      time.Duration
@@ -43,13 +26,13 @@ func TestServerOver(t *testing.T) {
 		want     string
 	}{
 		"starting":                 {v1.PodPending, 2 * time.Minute, "Pending", 0, ""},
-		"starting too long":        {v1.PodPending, 4 * time.Minute, "Pending", 0, failureStart},
+		"starting too long":        {v1.PodPending, 4 * time.Minute, "Pending", 0, gameserver.ReasonStart},
 		"age unknown":              {v1.PodPending, 0, "Pending", 0, ""},
 		"runs, never reported":     {v1.PodRunning, time.Hour, "Running", time.Hour, ""},
 		"reports":                  {v1.PodRunning, time.Hour, "Online", 50 * time.Second, ""},
-		"reported and went silent": {v1.PodRunning, time.Hour, "Online", 70 * time.Second, failureSilent},
-		"crashed":                  {v1.PodFailed, time.Hour, "Online", 0, failureCrash},
-		"ended by itself":          {v1.PodSucceeded, time.Hour, "Online", 0, failureEnded},
+		"reported and went silent": {v1.PodRunning, time.Hour, "Online", 70 * time.Second, gameserver.ReasonSilent},
+		"crashed":                  {v1.PodFailed, time.Hour, "Online", 0, gameserver.ReasonCrash},
+		"ended by itself":          {v1.PodSucceeded, time.Hour, "Online", 0, gameserver.ReasonEnded},
 	} {
 		pod := &v1.Pod{Status: v1.PodStatus{Phase: tc.phase}}
 		if tc.age > 0 {

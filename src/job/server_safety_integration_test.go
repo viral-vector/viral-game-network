@@ -13,6 +13,7 @@ import (
 	"viral-game-network/src/database"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/gameserver"
 	"viral-game-network/src/k8"
 	"viral-game-network/tests/support"
 
@@ -145,7 +146,7 @@ func TestCrashingServerIsGivenUp(t *testing.T) {
 		setPod(t, client, lobby, func(pod *v1.Pod) { pod.Status.Phase = v1.PodFailed })
 		Job_Lobby_Server_Stewardship()
 		now := current(t, lobby)
-		if now.Server_Attempts != try || now.Server_Error != failureCrash || now.Lobby_Server != nil {
+		if now.Server_Attempts != try || now.Server_Error != gameserver.ReasonCrash || now.Lobby_Server != nil {
 			t.Fatalf("after crash %d: %+v", try, now)
 		}
 		// Not before its time.
@@ -186,7 +187,7 @@ func TestShortMatchesDoNotUseUpTheTries(t *testing.T) {
 		if !reports {
 			want = match - 6
 		}
-		if now := current(t, lobby); now.Server_Attempts != want || now.Server_Error != failureEnded {
+		if now := current(t, lobby); now.Server_Attempts != want || now.Server_Error != gameserver.ReasonEnded {
 			t.Fatalf("match %d: %d tries used, want %d", match, now.Server_Attempts, want)
 		}
 	}
@@ -206,7 +207,7 @@ func TestServerThatNeverStartsIsEnded(t *testing.T) {
 	}
 	setPod(t, client, lobby, func(pod *v1.Pod) { pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour)) })
 	Job_Lobby_Server_Stewardship()
-	if now := current(t, lobby); now.Lobby_Server != nil || now.Server_Error != failureStart || now.Server_Attempts != 1 {
+	if now := current(t, lobby); now.Lobby_Server != nil || now.Server_Error != gameserver.ReasonStart || now.Server_Attempts != 1 {
 		t.Fatalf("%+v", now)
 	}
 }
@@ -216,7 +217,7 @@ func TestSilentServerIsEnded(t *testing.T) {
 	client := cluster(t)
 	lobby := room(t, game(t, "game", nil), "Room")
 	Job_Lobby_Server_Provisioner()
-	if err := repository.SetLobbyServerFailure(lobby.ModelID(), 4, time.Now(), failureCrash); err != nil {
+	if err := repository.SetLobbyServerFailure(lobby.ModelID(), 4, time.Now(), gameserver.ReasonCrash); err != nil {
 		t.Fatal(err)
 	}
 	setPod(t, client, lobby, func(pod *v1.Pod) {
@@ -236,7 +237,7 @@ func TestSilentServerIsEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	Job_Lobby_Server_Stewardship()
-	if now := current(t, lobby); now.Lobby_Server != nil || now.Server_Error != failureSilent || now.Server_Attempts != 1 {
+	if now := current(t, lobby); now.Lobby_Server != nil || now.Server_Error != gameserver.ReasonSilent || now.Server_Attempts != 1 {
 		t.Fatalf("%+v", now)
 	}
 }
@@ -258,7 +259,7 @@ func TestOnlyTheGamesFaultCostsATry(t *testing.T) {
 	}
 	bad := room(t, game(t, "bad", func(a *dbtype.Application) { a.Port = "http" }), "Bad")
 	Job_Lobby_Server_Provisioner()
-	if now := current(t, bad); now.Server_Attempts != 1 || now.Server_Error != failureRejected {
+	if now := current(t, bad); now.Server_Attempts != 1 || now.Server_Error != gameserver.ReasonRejected {
 		t.Fatalf("a bad port cost no try: %+v", now)
 	}
 }

@@ -134,8 +134,13 @@ func SyncServerPodState(id, phase, address string, port int32) (*dbtype.Server, 
 	return &rows[0], nil
 }
 
+// TickServer notes a heartbeat. One that is over stays so, whatever its pod still says.
 func TickServer(id string) (*dbtype.Server, error) {
-	rows, err := database.Query[dbtype.Server](`UPDATE type::record($id) SET status='Online', date_updated=$now RETURN AFTER;`, map[string]interface{}{"id": id, "now": time.Now().UTC().Format(time.RFC3339)})
+	now := time.Now().UTC()
+	rows, err := database.Query[dbtype.Server](`UPDATE type::record($id) SET
+		status=IF state INSIDE ['requested', 'failed', 'ended'] { status } ELSE { 'Online' },
+		date_updated=$now, last_heartbeat=$stamp RETURN AFTER;`,
+		map[string]interface{}{"id": id, "now": now.Format(time.RFC3339), "stamp": stamp(now)})
 	if err != nil {
 		return nil, err
 	}

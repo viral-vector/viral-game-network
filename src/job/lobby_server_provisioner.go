@@ -15,6 +15,7 @@ import (
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/gameserver"
 	"viral-game-network/src/k8"
 )
 
@@ -27,7 +28,7 @@ import (
  */
 func Job_Lobby_Server_Provisioner() {
 	held, err := cache.WithLock(context.Background(), portAllocationLock, 60*time.Second, func(ctx context.Context) error {
-		lobbies, _, err := repository.AllLobbyNotRunning(-1, 1, currentPolicy().maxAttempts)
+		lobbies, _, err := repository.AllLobbyNotRunning(-1, 1, gameserver.CurrentPolicy().MaxAttempts)
 		if err != nil {
 			return err
 		}
@@ -80,12 +81,12 @@ func provisionWaitingLobby(parent context.Context, id string) error {
 			if err := repository.DelServer(lobby.Lobby_Server.ModelID(), lobby.Lobby_Server); err != nil {
 				return fmt.Errorf("deleting the record of a lost server: %w", err)
 			}
-			noteFailure(ctx, lobby, failureLost, serverAge(lobby.Lobby_Server, time.Now()) >= stableAfter)
+			noteFailure(ctx, lobby, gameserver.ReasonLost, serverAge(lobby.Lobby_Server, time.Now()) >= gameserver.StableAfter)
 			return nil
 		}
 		err = provisionLobbyServer(ctx, lobby, label)
 		if lobbyFault(err) {
-			noteFailure(ctx, lobby, failureRejected, false)
+			noteFailure(ctx, lobby, gameserver.ReasonRejected, false)
 		}
 		return err
 	})

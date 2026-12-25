@@ -1,6 +1,7 @@
 # Dedicated servers: from scheduled jobs to an event-driven worker
 
-Status: plan, 2026-12-24. Step 1 (the limits on today's jobs) is done; this is step 2.
+Status, 2026-12-24: step 1 (the limits on today's jobs) is done. This is step 2: W1 and W2 are done
+(branch `server-worker`), W3 is next.
 
 ## Why
 
@@ -32,9 +33,11 @@ already a dependency, has the parts.
                                          └── look again in N s (retry, deadline)
 ```
 
-## Decisions to make
+## Decisions
 
-| # | Question | Recommended |
+D4 and D5 are settled as written (2026-12-24); the others are how it is built.
+
+| # | Question | Answer |
 |---|---|---|
 | D1 | Where does it run? | Its own deployment of the same image (`VNET_JOB_NAME=server_worker`), two copies, one leading. Not in the web process: a crash or a deploy of one must not stop the other |
 | D2 | How do events reach it from the web process? | Redis pub/sub on one channel, ids only. Lossy, and that is fine: the sweep catches it. A Redis stream adds acknowledgements we would not use |
@@ -50,11 +53,15 @@ read it.
 | State | Means | Leaves it when | Deadline, then |
 |---|---|---|---|
 | `requested` | the lobby wants one | a port and a node are found: `starting` | none: waits for room |
-| `starting` | the pod is made | the first heartbeat: `ready`. The pod runs and this game sends none: `ready` | 180 s: `failed` |
+| `starting` | the pod is made | the first heartbeat: `ready` | 180 s: `ready` if the pod runs (some games never report), else `failed` |
 | `ready` | players can join | the server says bye, or its pod ends: `ended` | 60 s without a heartbeat: `failed` |
-| `draining` | nobody plays, or a deploy wants the node | someone joins: `ready` | 5 min: `ended` |
-| `failed` | with `reason` and `attempts` | the wait is over and tries are left: `requested` | no tries left: stays, members told |
-| `ended` | the pod is gone | the record is deleted | |
+| `failed` | with `reason` and `attempts` | its pod is gone and tries are left: `requested`, not before `next_try` | no tries left: stays, members told |
+| `ended` | it ended by itself, as after a match | the same; a server that reported has used no try | |
+
+The lobby closes: the pod is told to end, and the record goes with it, whatever the state.
+
+There is no state for an empty server. It says so with its heartbeat (`players=0`), its lobby then
+expires, and that ends it. Ending it earlier would only have it made anew (D5).
 
 Holds are these deadlines. The worker does not sleep on them: it puts the lobby back in the
 queue for that moment (`AddAfter`). They are stored as times on the record, so a restart loses
@@ -62,12 +69,14 @@ none.
 
 ## Parts
 
-- [ ] **W1 The decision, alone.** `src/server_worker/decide.go`: `decide(facts, now) -> step, lookAgainAt`,
-      with no database, cluster or clock in it. Every row of the table above is a test.
-      Moves `serverOver`, `retryDelay` and `noteFailure`'s counting out of `src/job`.
-- [ ] **W2 The record.** A migration for `state`, `state_since`, `deadline`, `attempts`, `reason`,
-      `last_heartbeat`. Heartbeats write `last_heartbeat` only. The fields step 1 put on the lobby
-      move here; the record then outlives its pod.
+- [x] **W1 The decision, alone.** `src/gameserver`: `Decide(facts, policy, now)` gives one step and when
+      to look again, with no database, cluster or clock in it. Every row of the table above is a test,
+      and a simulation kills workers, loses events and breaks pods at random: never two pods, never
+      more than the tries, always a running server or nothing in the end. The jobs share its limits.
+- [x] **W2 The record.** `state`, `started`, `attempts`, `next_try`, `reason` and `last_heartbeat` on
+      `Server` (`WriteServerRecord`, one a lobby). Deadlines follow from `started` and the heartbeat, so
+      none is stored. Nothing writes a state yet, and the jobs' servers have none. The fields step 1
+      put on the lobby go with the jobs in W6.
 - [ ] **W3 The worker.** Queue with retries and one entry a lobby (`workqueue`), pod and node watches
       (informers), the sweep, leader election, a health endpoint. It acts through the functions the
       jobs use today.

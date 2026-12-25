@@ -11,6 +11,7 @@ import (
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/gameserver"
 	"viral-game-network/src/k8"
 	"viral-game-network/src/ministration"
 
@@ -92,11 +93,11 @@ func runServerStewardship(ctx context.Context, pod *v1.Pod) {
 		}
 		return
 	}
-	if reason, notice := serverOver(lobpod, lobby.Lobby_Server, currentPolicy(), time.Now()); reason != "" {
+	if reason, notice := serverOver(lobpod, lobby.Lobby_Server, gameserver.CurrentPolicy(), time.Now()); reason != "" {
 		log.Printf("[Job_Lobby_Server_Stewardship]: ending server %s: %s (%s)", lobpod.Name, reason, waitingReason(lobpod))
 		// A match may be short: one that reported and ended by itself has worked.
-		worked := reason != failureStart && podAge(lobpod, time.Now()) >= stableAfter ||
-			reason == failureEnded && lobby.Lobby_Server.Status == "Online"
+		worked := reason != gameserver.ReasonStart && podAge(lobpod, time.Now()) >= gameserver.StableAfter ||
+			reason == gameserver.ReasonEnded && lobby.Lobby_Server.Status == "Online"
 		if err := purgeServer(ctx, lobby, lobpod); err != nil {
 			log.Printf("[Job_Lobby_Server_Stewardship]ERROR: purging pod %s: %v", lobpod.Name, err)
 			return
@@ -137,16 +138,16 @@ func runServerStewardship(ctx context.Context, pod *v1.Pod) {
 
 // serverOver says why a server must be ended, and what its lobby is told; "" while
 // it may go on.
-func serverOver(pod *v1.Pod, server *dbtype.Server, policy serverPolicy, now time.Time) (reason, notice string) {
+func serverOver(pod *v1.Pod, server *dbtype.Server, policy gameserver.Policy, now time.Time) (reason, notice string) {
 	switch {
 	case pod.Status.Phase == v1.PodFailed:
-		return failureCrash, "Server:Failed"
+		return gameserver.ReasonCrash, "Server:Failed"
 	case pod.Status.Phase == v1.PodSucceeded:
-		return failureEnded, "Server:Succeeded"
-	case pod.Status.Phase == v1.PodPending && podAge(pod, now) > policy.startTimeout:
-		return failureStart, "Server:Failed"
-	case silentFor(server, now) > policy.heartbeatTimeout:
-		return failureSilent, "Server:Failed"
+		return gameserver.ReasonEnded, "Server:Succeeded"
+	case pod.Status.Phase == v1.PodPending && podAge(pod, now) > policy.StartTimeout:
+		return gameserver.ReasonStart, "Server:Failed"
+	case silentFor(server, now) > policy.HeartbeatTimeout:
+		return gameserver.ReasonSilent, "Server:Failed"
 	}
 	return "", ""
 }

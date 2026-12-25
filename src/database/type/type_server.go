@@ -13,6 +13,14 @@ type Server struct {
 	Date_Updated string `json:"date_updated" form:"date_updated,label:Date Updated,type:text,readonly:true"`
 	Address string `json:"address" form:"address,label:Address,type:text,readonly:true"`
 	Port int32 `json:"port" form:"port,label:Port,type:number,readonly:true"`
+	// Where it stands (gameserver.Record), written by the server worker alone; only
+	// Last_Heartbeat is the server's own word. Times are stamps, "" for none.
+	State          string `json:"state,omitempty"`
+	Started        string `json:"started,omitempty"`
+	Last_Heartbeat string `json:"last_heartbeat,omitempty"`
+	Attempts       int    `json:"attempts,omitempty"`
+	Next_Try       string `json:"next_try,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 	Lobby *Lobby `json:"lobby,omitempty" form:"lobby,label:Lobby,type:text,readonly:true"`
 }
 
