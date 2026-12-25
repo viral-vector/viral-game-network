@@ -31,6 +31,9 @@ const (
 	LobbyChatBurst   = 40.0
 	LobbySignalRate  = 50.0
 	LobbySignalBurst = 200.0
+	// Refused frames a socket may go on sending before it is closed.
+	LobbyRefusedRate  = 10.0
+	LobbyRefusedBurst = 100.0
 )
 
 var (

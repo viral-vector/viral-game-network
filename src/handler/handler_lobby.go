@@ -297,12 +297,16 @@ func Handle_SocketLobby(c *websocket.Conn) {
 	chatRate, chatBurst := chatLimit()
 	chatBucket := newTokenBucket(chatRate, chatBurst, time.Now())
 	signalBucket := newTokenBucket(LobbySignalRate, LobbySignalBurst, time.Now())
-	// Every frame counts here, refused ones too: each costs database queries. A
-	// client past both limits together is flooding, and its socket closes.
-	frameBucket := newTokenBucket(chatRate+LobbySignalRate, chatBurst+LobbySignalBurst, time.Now())
+	// A refused frame costs database queries too. The buckets above bound the good
+	// ones; a client that goes on sending what is refused is flooding, and its
+	// socket closes, however slowly the server gets through its frames.
+	refusedBucket := newTokenBucket(LobbyRefusedRate, LobbyRefusedBurst, time.Now())
+	refuse := func(why string) bool {
+		return refusedBucket.allow(time.Now()) && write([]byte(`{"error":"`+why+`"}`)) == nil
+	}
 	for {
 		_, message, err := conn.ReadMessage()
-		if err != nil || !frameBucket.allow(time.Now()) {
+		if err != nil {
 			return
 		}
 		if authorize() != nil {
@@ -311,7 +315,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		signal, err := parseSignal(message)
 		if err == nil {
 			if !signalBucket.allow(time.Now()) {
-				if write([]byte(`{"error":"Signal rate limit"}`)) != nil {
+				if !refuse("Signal rate limit") {
 					return
 				}
 				continue
@@ -323,25 +327,25 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			continue
 		}
 		if err != errSignalNotFrame {
-			if write([]byte(`{"error":"Bad signal: `+err.Error()+`"}`)) != nil {
+			if !refuse("Bad signal: " + err.Error()) {
 				return
 			}
 			continue
 		}
 		if len(message) > LobbyChatMaxBytes {
-			if write([]byte(`{"error":"Message too long"}`)) != nil {
+			if !refuse("Message too long") {
 				return
 			}
 			continue
 		}
 		if !chatBucket.allow(time.Now()) {
-			if write([]byte(`{"error":"Chat rate limit"}`)) != nil {
+			if !refuse("Chat rate limit") {
 				return
 			}
 			continue
 		}
 		if len(message) < 3 {
-			if err := write([]byte(`{"error":"Message length should >= 3"}`)); err != nil {
+			if !refuse("Message length should >= 3") {
 				return
 			}
 			continue

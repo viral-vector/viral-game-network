@@ -99,7 +99,7 @@ Limits on every lobby socket, also for games that only chat: frames up to 16 KiB
 chat messages up to 4096 bytes, 20 a second with bursts of 40
 (`VNET_LOBBY_CHAT_RATE`, `VNET_LOBBY_CHAT_BURST`), 50 signals a second with bursts
 of 200. A message over a limit is dropped with an `{"error":...}` reply; a socket
-past both limits together is closed.
+that goes on sending what is refused (over 10 a second) is closed.
 
 Schedule recurring workers using the same image and service configuration, with
 `VNET_JOB_NAME` set to `monitoring`, `lobby_server_provisioner`,
