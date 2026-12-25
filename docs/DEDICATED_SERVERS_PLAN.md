@@ -41,7 +41,6 @@ already a dependency, has the parts.
 | D3 | Who leads? | A Kubernetes Lease (`client-go` leader election). Port allocation then needs no lock; the lobby lock stays, since the web process changes lobbies too |
 | D4 | When does a lobby get its server? | When it is made, as today. Later per game: when the host starts the match |
 | D5 | Does an ended server come back by itself? | Yes while the lobby is open, as today. Later per game: no, the match is over |
-| D6 | Agones instead? | Not yet. Compare when there is more than one node of servers, or a need for warm ones: it brings fleets, port allocation and health, and asks for an SDK call in every game server |
 
 ## States
 
@@ -98,7 +97,14 @@ players; W3 to W6 are the change itself.
 
 ## Left out here
 
-- **Warm servers** and choosing a region: after this, and only when start-up feels slow (D6).
+- **Warm servers** and choosing a region: after this, and only when start-up feels slow. The worker
+  then keeps a few servers in `ready` without a lobby.
 - **More than 31 servers a node**: the port range (30000-30030) is fixed in `src/k8/k8.go`. Make it a
   setting before a game needs it.
 - **Keeping a match through a server crash**: the game's own work.
+
+## Not used: Agones
+
+It runs game servers on Kubernetes, which is what this service does already, together with the
+lobbies, players and codes Agones has no notion of. Taking it would add a second system to
+operate and its SDK to every game, and leave the lobby side to us all the same.
