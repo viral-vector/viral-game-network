@@ -4,6 +4,7 @@ package repository
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 	"viral-game-network/src/database"
@@ -158,6 +159,42 @@ func TestTouchPlayedLobby(t *testing.T) {
 	}
 	if gone, err := GetLobby("Lobby:gone"); err != nil || gone != nil {
 		t.Fatalf("a heartbeat made a lobby: %+v %v", gone, err)
+	}
+}
+
+// A connected member keeps a lobby open, unless its server says whether it is in use.
+func TestTouchOccupiedLobby(t *testing.T) {
+	support.Storage(t)
+	const long = "2020-01-01T00:00:00Z"
+	for name, tc := range map[string]struct {
+		mode string
+		age  time.Duration
+		kept bool
+	}{
+		"hosted by a player":  {dbtype.ServerModeNone, time.Minute, true},
+		"of before the modes": {"", time.Minute, true},
+		"with its own server": {dbtype.ServerModeDedicated, time.Minute, false},
+		"open for too long":   {dbtype.ServerModeNone, 2 * time.Hour, false},
+	} {
+		app, users := lobbyFixture(t, strings.ReplaceAll(name, " ", "-"), "Host")
+		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		mode := "'" + tc.mode + "'"
+		if tc.mode == "" {
+			mode = "NONE"
+		}
+		if _, err := database.Query[any](`UPDATE type::record($app) SET server_mode=`+mode+`; UPDATE type::record($id) SET date_updated=$old, date_created=$created;`,
+			map[string]interface{}{"app": app.ModelID(), "id": lobby.ModelID(), "old": long, "created": time.Now().Add(-tc.age).UTC().Format(time.RFC3339)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := TouchOccupiedLobby(lobby.ModelID(), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := GetLobby(lobby.ModelID()); err != nil || (now.Date_Updated != long) != tc.kept {
+			t.Errorf("%s: %+v %v", name, now, err)
+		}
 	}
 }
 

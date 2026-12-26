@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"viral-game-network/src/cache"
@@ -427,4 +428,37 @@ func TestTheStandbyTakesOver(t *testing.T) {
 	}
 	stopFirst()
 	next("second")
+}
+
+// Who is told to stop finishes first, and only then may the next one start.
+func TestTheLeadIsHeldUntilTheWorkHasEnded(t *testing.T) {
+	cluster(t, 1)
+	ctx, stop := context.WithCancel(context.Background())
+	begun, over := make(chan struct{}), make(chan error, 1)
+	var finished atomic.Bool
+	go func() {
+		over <- k8.Lead(ctx, "lease", "first", func(ctx context.Context) {
+			close(begun)
+			<-ctx.Done()
+			time.Sleep(3 * time.Second)
+			finished.Store(true)
+		})
+	}()
+	<-begun
+	next, stopNext := context.WithCancel(context.Background())
+	defer stopNext()
+	leads := make(chan bool, 1)
+	go k8.Lead(next, "lease", "second", func(context.Context) { leads <- finished.Load() })
+	stop()
+	if err := <-over; err != nil || !finished.Load() {
+		t.Fatalf("it ended with %v, its work finished: %t", err, finished.Load())
+	}
+	select {
+	case after := <-leads:
+		if !after {
+			t.Fatal("two at work at once")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("nobody leads")
+	}
 }

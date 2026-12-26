@@ -18,6 +18,7 @@ import (
 	"time"
 	"viral-game-network/src/auth"
 	"viral-game-network/src/cache"
+	"viral-game-network/src/database"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/ministration"
@@ -282,6 +283,10 @@ func TestLobbySocketReplaysHistoryAndBroadcastsMessages(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	const long = "2020-01-01T00:00:00Z"
+	if _, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$old;`, map[string]interface{}{"id": lobby.ModelID(), "old": long}); err != nil {
+		t.Fatal(err)
+	}
 	url := "ws://" + listener.Addr().String() + "/api/lobby/" + lobby.ModelID() + "/socket"
 	connection, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Viral-Game-Network-Token": []string{token}})
 	if err != nil {
@@ -313,6 +318,9 @@ func TestLobbySocketReplaysHistoryAndBroadcastsMessages(t *testing.T) {
 	}
 	if err := json.Unmarshal(message, &history); err != nil || history.Body != "New message" || history.User_ID != user.ModelID() {
 		t.Fatalf("broadcast: %s %v", message, err)
+	}
+	if now, err := repository.GetLobby(lobby.ModelID()); err != nil || now.Date_Updated == long {
+		t.Fatalf("a lobby with a member connected is left to expire: %+v %v", now, err)
 	}
 }
 

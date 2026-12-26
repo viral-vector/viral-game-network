@@ -59,8 +59,8 @@ func Handle_RefreshServerToken(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "success", "access_token": token})
 }
 
-// lobbyMaxAge is the longest heartbeats keep a lobby open (VNET_LOBBY_MAX_HOURS):
-// a server may report play for ever.
+// lobbyMaxAge is the longest a lobby in use stays open (VNET_LOBBY_MAX_HOURS): a
+// server may report play for ever, and a page be left open.
 func lobbyMaxAge() time.Duration {
 	hours, err := strconv.Atoi(os.Getenv("VNET_LOBBY_MAX_HOURS"))
 	if err != nil || hours < 1 {
@@ -99,8 +99,8 @@ func Handle_TickHost(c fiber.Ctx) error {
 		}
 	}
 
-	// Notify Lobby Users
-	if lobby.Lobby_Server.Status != "Online" {
+	// Notify Lobby Users. A server that is being ended may still report: it stays offline.
+	if server.Status == "Online" && lobby.Lobby_Server.Status != "Online" {
 		msg := "Server:Online"
 		ministration.Service_Lobby_Notify(lobby.ID.String(), msg, "")
 		serverevents.Look(lobby.ModelID())

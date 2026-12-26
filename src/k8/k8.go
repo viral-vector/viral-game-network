@@ -80,6 +80,9 @@ func getClient() kubernetes.Interface {
 func configureFromConfig(config *rest.Config) error {
 	config = rest.CopyConfig(config)
 	config.Timeout = 15 * time.Second
+	// client-go's own limit is 5 a second. The server worker reads each server's pod and
+	// node every half minute, and holds the lobby's lock while it waits.
+	config.QPS, config.Burst = 50, 100
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err

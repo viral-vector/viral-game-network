@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"time"
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
@@ -198,6 +199,10 @@ func Handle_HostLobby(c fiber.Ctx) error {
 	})
 }
 
+// lobbyOccupiedEvery: how often a connected member keeps its lobby open. A game's limit
+// may be as short as a minute.
+const lobbyOccupiedEvery = 30 * time.Second
+
 // Handle_SocketLobby
 func Handle_SocketLobby(c *websocket.Conn) {
 	id := c.Params("id")
@@ -233,6 +238,14 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		return conn.WriteMessage(websocket.TextMessage, message)
 	}
+
+	// Players who host their own game say nothing while they play: being connected counts.
+	keepOpen := func() {
+		if err := repository.TouchOccupiedLobby(id, lobbyMaxAge()); err != nil {
+			log.Printf("[Handle_SocketLobby]ERROR: keeping lobby %s open: %v", id, err)
+		}
+	}
+	keepOpen()
 
 	// The lobby's channel (chat, stored) and this member's own signals (never stored).
 	subscription := pubsub.Sub(channel, lobbySignalChannel(id, member))
@@ -277,6 +290,8 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		}()
 		membership := time.NewTicker(time.Second)
 		defer membership.Stop()
+		occupied := time.NewTicker(lobbyOccupiedEvery)
+		defer occupied.Stop()
 		messages := subscription.Channel()
 		for {
 			select {
@@ -284,6 +299,8 @@ func Handle_SocketLobby(c *websocket.Conn) {
 				if !open || write([]byte(message.Payload)) != nil {
 					return
 				}
+			case <-occupied.C:
+				keepOpen()
 			case <-membership.C:
 				// Quiet sockets must also close when their member leaves.
 				if authorize() != nil {

@@ -7,9 +7,8 @@ import (
 	"log"
 	"time"
 	"viral-game-network/src/cache"
-	"viral-game-network/src/database/repository"
-	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/k8"
+	"viral-game-network/src/serverworker"
 )
 
 func Job_Monitoring() { RUN_Monitoring_ClusterEvents() }
@@ -33,15 +32,7 @@ func runMonitoringClusterEvents(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(failures, err)
 		}
-		severity := "info"
-		if event.Type == "Warning" {
-			severity = "warning"
-		}
-		_, err := repository.PopSystemevent(&dbtype.SystemEvent{
-			Ref_ID: string(event.UID), Ref_Source: "cluster",
-			Ref_Target: event.InvolvedObject.Name, Severity: severity, Message: event.Message,
-		})
-		if err != nil {
+		if err := serverworker.RecordClusterEvent(&event); err != nil {
 			failures = errors.Join(failures, fmt.Errorf("event %s: %w", event.Name, err))
 		}
 	}

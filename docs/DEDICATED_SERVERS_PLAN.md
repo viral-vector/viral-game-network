@@ -1,7 +1,7 @@
 # Dedicated servers: from scheduled jobs to an event-driven worker
 
-Status, 2026-12-24: step 1 (the limits on today's jobs) is done. This is step 2: W1 to W4 are built,
-and the worker can run beside the jobs without acting. W5 is next.
+Status, 2026-12-26: step 1 (the limits on today's jobs) is done. This is step 2: W1 to W5 are built,
+and the worker can run beside the jobs without acting. W6 is next.
 
 ## Why
 
@@ -28,7 +28,7 @@ already a dependency, has the parts.
 ```
  lobby made, left, closed ──┐
  a server's first heartbeat ├─> queue of lobby ids ─> worker: read, decide, act
- pod or node changed ───────┤     (one entry a lobby)        │
+ pod changed ───────────────┤     (one entry a lobby)        │
  sweep every 30 s ──────────┘            ^                   │
                                          └── look again in N s (retry, deadline)
 ```
@@ -85,7 +85,11 @@ none.
       closed, or whose server reports for the first time. Not needed: "joined", which changes
       nothing for the server, and a call to say bye, since a server that exits is told of by the
       cluster at once.
-- [ ] **W5 Lobby expiry and cluster events** move in: expiry is a deadline like the others.
+- [x] **W5 Lobby expiry and cluster events** move in. Expiry is a deadline like the others and comes
+      before them; a lobby used between the look and the end stays open. The sweep finds expired
+      lobbies of games without servers too. Cluster events come from a watch, not a list each second,
+      and all of them again every five minutes, should the database have been away. A lobby of a game
+      without servers is in use while a member is connected to its socket (the web process says so).
 - [ ] **W6 The change-over.** The worker without `act`, beside the jobs, until both
       agree for a day. Then the worker acts and the jobs are deleted, `job.Start` and
       `robfig/cron` with them.

@@ -52,6 +52,8 @@ type Pod struct {
 type Facts struct {
 	// LobbyOpen: the lobby exists.
 	LobbyOpen bool
+	// Expires: when it is closed unless it is used before; zero: never.
+	Expires time.Time
 	// Wanted: its game has dedicated servers (dbtype.ServerModeDedicated).
 	Wanted bool
 	// Record and Pod: nil when there is none.
@@ -66,6 +68,8 @@ type Act string
 const (
 	// Rest: nothing to do; look again after Step.Again (0: only when told).
 	Rest Act = "rest"
+	// Close: delete the lobby, unless it was used meanwhile. Its server then follows.
+	Close Act = "close"
 	// Write: store Step.Record (made if there is none).
 	Write Act = "write"
 	// Start: make the pod, then store Started's result. Failing that, StartFailed.
@@ -89,6 +93,22 @@ const leavingCheck = 10 * time.Second
 
 // Decide is the next step for one lobby.
 func Decide(facts Facts, policy Policy, now time.Time) Step {
+	if !facts.LobbyOpen || facts.Expires.IsZero() {
+		return serve(facts, policy, now)
+	}
+	left := facts.Expires.Sub(now)
+	if left <= 0 {
+		return Step{Act: Close}
+	}
+	step := serve(facts, policy, now)
+	if step.Act == Rest && (step.Again == 0 || left < step.Again) {
+		step.Again = left
+	}
+	return step
+}
+
+// serve is the next step for a lobby's server.
+func serve(facts Facts, policy Policy, now time.Time) Step {
 	record, pod := facts.Record, facts.Pod
 	if pod != nil && pod.Leaving {
 		// Its name and port are free only when it has gone.

@@ -113,20 +113,22 @@ crashes, does not start within three minutes, or stops reporting for one minute 
 ended and made anew, after a wait that doubles from two seconds; after five failures
 in a row the lobby gets no more, and its members are told `Server:Unavailable`. A
 server that reported and then ended by itself is no failure. The
-lobby's `server_error` says why. `.env.example` lists these limits.
+lobby's `server_error` (from the worker below: its server's `reason`) says why. `.env.example` lists these limits.
 
 A server reports with `GET /api/host/:id/tick`, every 10 to 20 seconds. That also
 keeps its lobby from expiring, for up to 12 hours; a server nobody plays on should
-send `?players=0`, so that its lobby can.
+send `?players=0`, so that its lobby can. In a game without servers, a lobby stays open
+while a member is connected to its socket, for up to the same 12 hours
+(`VNET_LOBBY_MAX_HOURS`).
 
-**The server worker** (new, on trial) will replace `lobby_server_provisioner` and
-`lobby_server_stewardship`. It acts within a second of what happens, where they act when
-they are next run. Run the image with `VNET_JOB_NAME=server_worker` as a deployment of
+**The server worker** (new, on trial) will replace these four jobs: it gives lobbies their
+servers, closes lobbies nobody uses and records what the cluster says. It acts within a
+second of what happens to a server, where they act when they are next run. Run the image with `VNET_JOB_NAME=server_worker` as a deployment of
 two copies, outside the `vgn-app` namespace, where `lobby_server_stewardship` ends every
-pod without a lobby; one leads, the other takes over within 15 seconds. As it is it only logs
+pod without a lobby; one leads, the other takes over within 15 seconds, or at once when the first is stopped. As it is it only logs
 what it would do, so it can run beside the jobs. With `VNET_SERVER_WORKER=act` it does
-it: stop the two jobs first. It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness
-probe, and its credentials must also allow `watch` on pods and `get`, `create` and
+it: stop the jobs first. It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness
+probe, and its credentials must also allow `watch` on pods and events and `get`, `create` and
 `update` on `leases` in `vgn-app`.
 
 For game-server provisioning, create the `vgn-app` namespace and give the backend

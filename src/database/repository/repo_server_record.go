@@ -89,20 +89,32 @@ func WriteServerRecord(lobby *dbtype.Lobby, record gameserver.Record) error {
 }
 
 // ServerWork lists the lobbies the server worker has to look at: of games with
-// dedicated servers, and those a server record names, open or closed.
-func ServerWork() ([]string, error) {
+// dedicated servers, those a server record names, open or closed, and any that has
+// expired.
+func ServerWork(now time.Time) ([]string, error) {
 	rows, err := database.Query[struct {
-		Label string `json:"label"`
+		Label   string `json:"label"`
+		Updated string `json:"date_updated"`
+		Created string `json:"date_created"`
+		Mode    string `json:"mode"`
+		Persist string `json:"persist"`
 	}](`
-		SELECT <string>record::id(id) AS label FROM Lobby WHERE ->Lobby_Application.out.server_mode CONTAINS $mode;
-		SELECT guid AS label FROM Server;`,
-		map[string]interface{}{"mode": dbtype.ServerModeDedicated})
+		SELECT <string>record::id(id) AS label, date_updated, date_created,
+			array::first(->Lobby_Application.out.server_mode) AS mode,
+			array::first(->Lobby_Application.out.lobby_max_persist) AS persist FROM Lobby;
+		SELECT guid AS label FROM Server;`, nil)
 	if err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, len(rows))
 	seen := map[string]bool{}
 	for _, row := range rows {
+		if row.Created != "" && row.Mode != dbtype.ServerModeDedicated {
+			lobby := dbtype.Lobby{Date_Updated: row.Updated, Date_Created: row.Created, Lobby_Application: &dbtype.Application{Lobby_Max_Persist: row.Persist}}
+			if expires := lobby.Expires(); expires.IsZero() || now.Before(expires) {
+				continue
+			}
+		}
 		if row.Label != "" && !seen[row.Label] {
 			seen[row.Label] = true
 			ids = append(ids, "Lobby:"+row.Label)

@@ -1,6 +1,9 @@
 package dbtype
 
 import (
+	"strconv"
+	"time"
+
 	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
@@ -21,6 +24,30 @@ type Lobby struct {
 	Lobby_Users []*User `json:"lobby_users,omitempty"`
 	Lobby_Server *Server `json:"lobby_server,omitempty"` 
 }
+
+// Expires is when the lobby is closed if nobody uses it before; zero: never, for its
+// game's setting or its own dates cannot be read.
+func (n Lobby) Expires() time.Time {
+	if n.Lobby_Application == nil {
+		return time.Time{}
+	}
+	minutes, err := strconv.ParseFloat(n.Lobby_Application.Lobby_Max_Persist, 64)
+	if err != nil || !(minutes >= 0 && minutes <= maxPersistMinutes) {
+		return time.Time{}
+	}
+	used := n.Date_Updated
+	if used == "" {
+		used = n.Date_Created
+	}
+	since, err := time.Parse(time.RFC3339, used)
+	if err != nil {
+		return time.Time{}
+	}
+	return since.Add(time.Duration(minutes * float64(time.Minute)))
+}
+
+// maxPersistMinutes: a hundred years; more does not fit a time.Duration for long.
+const maxPersistMinutes = 100 * 365 * 24 * 60
 
 func (n Lobby) ModelID() string {
 	if n.ID == nil {

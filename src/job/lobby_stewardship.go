@@ -3,7 +3,6 @@ package job
 import (
 	"context"
 	"log"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,30 +81,14 @@ func runLobbyStewardship(ctx context.Context, lobby *dbtype.Lobby) {
 	}
 	log.Printf("[Job_Lobby_Stewardship]: Evaluating lobby %s", lobby.ID.String())
 
-	// Parse the max persist from the application config.
-	lobbyMaxPersist, err := strconv.ParseFloat(lobby.Lobby_Application.Lobby_Max_Persist, 64)
-	if err != nil {
-		log.Printf("[Job_Lobby_Stewardship]ERROR: parsing Lobby_Max_Persist %v", err)
+	expires := lobby.Expires()
+	if expires.IsZero() {
+		log.Printf("[Job_Lobby_Stewardship]ERROR: lobby %s: no expiry can be read", lobby.ID.String())
 		return
 	}
-
-	now := time.Now().UTC()
-	// Use Date_Updated if available; otherwise, fall back to Date_Created.
-	dateStr := lobby.Date_Updated
-	if dateStr == "" {
-		dateStr = lobby.Date_Created
-	}
-	dateLobby, err := time.Parse(time.RFC3339, dateStr)
-	if err != nil {
-		log.Printf("[Job_Lobby_Stewardship]ERROR: parsing date for lobby %s: %v", lobby.ID.String(), err)
-		return
-	}
-
-	diffMinutes := now.Sub(dateLobby).Minutes()
-	log.Printf("[Job_Lobby_Stewardship]: Lobby %s alive %.2f minutes", lobby.ID.String(), diffMinutes)
 
 	// If the lobby has been active longer than allowed, purge it.
-	if diffMinutes > lobbyMaxPersist {
+	if time.Now().After(expires) {
 		if ctx.Err() != nil {
 			return
 		}

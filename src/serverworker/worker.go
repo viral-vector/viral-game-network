@@ -1,5 +1,5 @@
-// Package serverworker gives lobbies their dedicated servers and looks after them
-// (docs/DEDICATED_SERVERS_PLAN.md). Something says "look at this lobby"; the worker
+// Package serverworker gives lobbies their dedicated servers, looks after them, and
+// closes lobbies nobody uses (docs/DEDICATED_SERVERS_PLAN.md). Something says "look at this lobby"; the worker
 // reads what is true, asks gameserver.Decide for one step, does it, and asks again
 // until there is nothing to do.
 package serverworker
@@ -79,6 +79,9 @@ func (w *Worker) next(ctx context.Context) bool {
 		return false
 	}
 	defer w.queue.Done(id)
+	if ctx.Err() != nil {
+		return false
+	}
 	again, err := w.look(ctx, id)
 	if err != nil {
 		log.Printf("[server worker]ERROR: %s: %v", id, err)
@@ -99,7 +102,11 @@ func (w *Worker) look(ctx context.Context, id string) (again time.Duration, err 
 			return 0, err
 		}
 		step := gameserver.Decide(now.facts, gameserver.CurrentPolicy(), w.now())
-		w.observe(id, step)
+		if !now.facts.LobbyOpen && step.Act == gameserver.Rest {
+			w.said.Delete(id)
+		} else {
+			w.observe(id, step)
+		}
 		return step.Again, nil
 	}
 	label := strings.TrimPrefix(id, lobbyPrefix)
@@ -148,6 +155,14 @@ func (w *Worker) settle(ctx context.Context, id string) (time.Duration, error) {
 // do does one step. A time says to leave the rest for then.
 func (w *Worker) do(ctx context.Context, now *scene, step gameserver.Step) (time.Duration, error) {
 	switch step.Act {
+	case gameserver.Close:
+		closed, err := repository.CloseUnusedLobby(now.lobby)
+		if err != nil || !closed {
+			return 0, err
+		}
+		log.Printf("[server worker]: closed %s, unused", now.id)
+		tell(now.id, "Server:Lobby Closed")
+		return 0, nil
 	case gameserver.Write:
 		return 0, now.write(step.Record)
 	case gameserver.Stop:
@@ -226,6 +241,9 @@ func readScene(id string) (*scene, error) {
 		return nil, fmt.Errorf("the pod %s is no game server", now.label)
 	}
 	now.facts = gameserver.Facts{LobbyOpen: now.lobby != nil}
+	if now.lobby != nil {
+		now.facts.Expires = now.lobby.Expires()
+	}
 	if now.lobby != nil && now.lobby.Lobby_Application != nil {
 		now.facts.Wanted = now.lobby.Lobby_Application.Server_Mode == dbtype.ServerModeDedicated
 	}
@@ -273,7 +291,7 @@ func (now *scene) write(record gameserver.Record) error {
 	}
 	log.Printf("[server worker]: %s is %s %s", now.id, record.State, record.Reason)
 	for _, notice := range notices(record, gameserver.CurrentPolicy().MaxAttempts) {
-		ministration.Service_Lobby_Notify(now.id, notice, "")
+		tell(now.id, notice)
 	}
 	if now.server == nil {
 		var err error
@@ -282,6 +300,19 @@ func (now *scene) write(record gameserver.Record) error {
 		}
 	}
 	return nil
+}
+
+// tell sends a lobby's members a notice. Nothing says it again later, so it is tried
+// a few times.
+func tell(id, notice string) {
+	var err error
+	for try := range 3 {
+		time.Sleep(time.Duration(try) * 200 * time.Millisecond)
+		if err = ministration.Service_Lobby_Notify(id, notice, ""); err == nil {
+			return
+		}
+	}
+	log.Printf("[server worker]ERROR: telling %s %q: %v", id, notice, err)
 }
 
 // notices are what a lobby is told of a new state, in the words its clients know.

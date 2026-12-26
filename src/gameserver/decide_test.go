@@ -60,6 +60,12 @@ func TestDecide(t *testing.T) {
 		"failed, none left":                  {facts: open(&Record{State: Failed, Attempts: 5}, nil), act: Rest},
 		"ended, tries left":                  {facts: open(&Record{State: Ended, Attempts: 1}, nil), act: Write, state: Requested, attempts: 1},
 		"failed, switched off":               {facts: Facts{LobbyOpen: true, Record: &Record{State: Failed, Attempts: 1}}, act: Forget},
+		"expired, played on by nobody":       {facts: Facts{LobbyOpen: true, Expires: ago(0), Wanted: true, Record: ready(time.Hour, 0), Pod: running}, act: Close},
+		"expired, its pod still leaves":      {facts: Facts{LobbyOpen: true, Expires: ago(time.Hour), Pod: &Pod{Phase: Running, Leaving: true}}, act: Close},
+		"expires before anything else":       {facts: Facts{LobbyOpen: true, Expires: at.Add(5 * time.Second), Wanted: true, Record: ready(time.Hour, 20*time.Second), Pod: running}, act: Rest, again: 5 * time.Second},
+		"expires after the next look":        {facts: Facts{LobbyOpen: true, Expires: at.Add(time.Hour), Wanted: true, Record: ready(time.Hour, 20*time.Second), Pod: running}, act: Rest, again: 41 * time.Second},
+		"expires, no servers":                {facts: Facts{LobbyOpen: true, Expires: at.Add(time.Hour)}, act: Rest, again: time.Hour},
+		"a closed lobby does not expire":     {facts: Facts{Expires: ago(time.Hour), Record: ready(time.Hour, 0)}, act: Forget},
 		"switched off while it is played on": {facts: Facts{LobbyOpen: true, Record: ready(time.Hour, 0), Pod: running}, act: Rest, again: time.Minute + time.Second},
 	} {
 		step := Decide(tc.facts, limits, at)

@@ -123,6 +123,17 @@ func TouchPlayedLobby(id string, maxAge time.Duration) error {
 	return err
 }
 
+// TouchOccupiedLobby keeps a lobby from expiring while a member is connected to it, as
+// TouchPlayedLobby does. One with a dedicated server is that server's to keep: it knows
+// whether it is played on.
+func TouchOccupiedLobby(id string, maxAge time.Duration) error {
+	now := time.Now().UTC()
+	_, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$now
+		WHERE date_created >= $oldest AND ->Lobby_Application.out.server_mode CONTAINSNOT $mode;`,
+		map[string]interface{}{"id": id, "now": now.Format(time.RFC3339), "oldest": now.Add(-maxAge).Format(time.RFC3339), "mode": dbtype.ServerModeDedicated})
+	return err
+}
+
 func GetLobby(id string) (*dbtype.Lobby, error) {
 	// Get lobby by ID.
 	lobbies, err := database.Query[dbtype.Lobby](`
@@ -432,6 +443,14 @@ func PutLobby(body *dbtype.Lobby, app *dbtype.Application, user *dbtype.User) (*
 
 func DelLobby(id string, lobby *dbtype.Lobby) error {
 	return database.Delete(*lobby.ID)
+}
+
+// CloseUnusedLobby deletes a lobby, unless it was used since it was read: a heartbeat
+// or a player may come between. It returns whether it did.
+func CloseUnusedLobby(lobby *dbtype.Lobby) (bool, error) {
+	closed, err := database.Query[any](`DELETE type::record($id) WHERE (date_updated ?? '') = $read RETURN BEFORE;`,
+		map[string]interface{}{"id": lobby.ModelID(), "read": lobby.Date_Updated})
+	return len(closed) > 0, err
 }
 
 func LinkLobbyApplication(lobby *dbtype.Lobby, app *dbtype.Application) error {
