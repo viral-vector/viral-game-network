@@ -6,17 +6,15 @@ import (
 	"fmt"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"log"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
-	"viral-game-network/src/auth"
 	"viral-game-network/src/cache"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/gameserver"
 	"viral-game-network/src/k8"
+	"viral-game-network/src/serverworker"
 )
 
 /**
@@ -85,7 +83,7 @@ func provisionWaitingLobby(parent context.Context, id string) error {
 			return nil
 		}
 		err = provisionLobbyServer(ctx, lobby, label)
-		if lobbyFault(err) {
+		if serverworker.GameFault(err) {
 			noteFailure(ctx, lobby, gameserver.ReasonRejected, false)
 		}
 		return err
@@ -127,63 +125,8 @@ func provisionLobbyServer(ctx context.Context, lobby *dbtype.Lobby, label string
 		return nil
 	}
 
-	// Select an open node and port.
-	node, sPort, err := k8.FindOpenNodePort()
+	place, err := serverworker.Launch(ctx, lobby, label)
 	if err != nil {
-		log.Printf("[Job_Lobby_Server_Provisioner]ERROR: picking node port for lobby %s: %v", label, err)
-		return err
-	}
-
-	if sPort <= 0 {
-		log.Printf("[Job_Lobby_Server_Provisioner]ERROR: no open node port for lobby %s", label)
-		return errors.New("no open node port")
-	}
-
-	externalAddress := k8.GetNodeExternalIP(node)
-
-	aPort, err := strconv.ParseInt(lobby.Lobby_Application.Port, 10, 32)
-	if err != nil {
-		return fmt.Errorf("%w: port: %v", errApplication, err)
-	}
-
-	// Format the command.
-	cmd := strings.Split(lobby.Lobby_Application.Command, " ")
-
-	serverToken, err := auth.GenerateToken("server:"+label, lobby.ModelID(), auth.ServerAudience)
-	if err != nil {
-		return err
-	}
-	// Prepare environment variables.
-	env := map[string]string{
-		"GAME_PORT":         strconv.Itoa(int(aPort)),
-		"NODE_HOST":         externalAddress,
-		"NODE_PORT":         strconv.Itoa(int(sPort)),
-		"VNET_HOST":         os.Getenv("VNET_HOST"),
-		"VNET_PORT":         os.Getenv("VNET_PORT"),
-		"VNET_KEY":          os.Getenv("VNET_KEY"),
-		"VNET_SERVER_TOKEN": serverToken,
-		"LOBBY_MAX_PLAYERS": lobby.Lobby_Application.Lobby_Max_Players,
-		"LOBBY_ID":          lobby.ID.String(),
-		"LOBBY_NAME":        lobby.Name,
-	}
-
-	// Determine the image with version if provided.
-	image := lobby.Lobby_Application.Image
-	if lobby.Lobby_Application.Version != "" {
-		image += ":" + lobby.Lobby_Application.Version
-	}
-
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	resources, err := k8.ServerResources(lobby.Lobby_Application.Server_Cpu, lobby.Lobby_Application.Server_Memory)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errApplication, err)
-	}
-	// Create the server pod.
-	lobpod, err = k8.CreateServerPod(label, node, int32(sPort), int32(aPort), image, cmd, env, resources)
-	if err != nil {
-		log.Printf("[Job_Lobby_Server_Provisioner]ERROR: creating server pod for lobby %s: %v", label, err)
 		return err
 	}
 
@@ -193,10 +136,10 @@ func provisionLobbyServer(ctx context.Context, lobby *dbtype.Lobby, label string
 	// Create a server DB entry.
 	server, err := repository.PutServer(&dbtype.Server{
 		Name:    lobby.Name,
-		Guid:    lobpod.Labels["app"],
-		Status:  string(lobpod.Status.Phase),
-		Address: externalAddress,
-		Port:    int32(sPort),
+		Guid:    label,
+		Status:  "Pending",
+		Address: place.Address,
+		Port:    place.Port,
 	}, lobby)
 	if err != nil {
 		k8.DeleteServerPod(label)

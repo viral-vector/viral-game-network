@@ -12,6 +12,7 @@ import (
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/ministration"
+	"viral-game-network/src/serverevents"
 )
 
 /**
@@ -128,6 +129,8 @@ func runLobbyStewardship(ctx context.Context, lobby *dbtype.Lobby) {
 		// Delete the lobby.
 		if err := repository.DelLobby(lobby.ID.String(), lobby); err != nil {
 			log.Printf("[Job_Lobby_Stewardship]ERROR: deleting lobby %s: %v", lobby.ID.String(), err)
+			return
 		}
+		serverevents.Look(lobby.ModelID())
 	}
 }

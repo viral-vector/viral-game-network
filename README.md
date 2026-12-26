@@ -99,11 +99,11 @@ Limits on every lobby socket, also for games that only chat: frames up to 16 KiB
 chat messages up to 4096 bytes, 20 a second with bursts of 40
 (`VNET_LOBBY_CHAT_RATE`, `VNET_LOBBY_CHAT_BURST`), 50 signals a second with bursts
 of 200. A message over a limit is dropped with an `{"error":...}` reply; a socket
-that goes on sending what is refused (over 10 a second) is closed.
+that goes on sending what is refused (100, and then more than one a second) is closed.
 
 Schedule recurring workers using the same image and service configuration, with
 `VNET_JOB_NAME` set to `monitoring`, `lobby_server_provisioner`,
-`lobby_server_stewardship`, or `lobby_stewardship`. Each worker invocation runs
+`lobby_server_stewardship`, or `lobby_stewardship`. Each of these runs
 once and exits; the web container does not run them automatically.
 
 A game gets servers only when its **Servers** setting in the admin panel says "One for
@@ -118,6 +118,16 @@ lobby's `server_error` says why. `.env.example` lists these limits.
 A server reports with `GET /api/host/:id/tick`, every 10 to 20 seconds. That also
 keeps its lobby from expiring, for up to 12 hours; a server nobody plays on should
 send `?players=0`, so that its lobby can.
+
+**The server worker** (new, on trial) will replace `lobby_server_provisioner` and
+`lobby_server_stewardship`. It acts within a second of what happens, where they act when
+they are next run. Run the image with `VNET_JOB_NAME=server_worker` as a deployment of
+two copies, outside the `vgn-app` namespace, where `lobby_server_stewardship` ends every
+pod without a lobby; one leads, the other takes over within 15 seconds. As it is it only logs
+what it would do, so it can run beside the jobs. With `VNET_SERVER_WORKER=act` it does
+it: stop the two jobs first. It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness
+probe, and its credentials must also allow `watch` on pods and `get`, `create` and
+`update` on `leases` in `vgn-app`.
 
 For game-server provisioning, create the `vgn-app` namespace and give the backend
 Kubernetes credentials that can manage game pods and read nodes and pods across

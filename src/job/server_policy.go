@@ -2,7 +2,6 @@ package job
 
 import (
 	"context"
-	"errors"
 	"log"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"viral-game-network/src/ministration"
 
 	v1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // What today's jobs do with a server that failed. The limits, and the reasons a
@@ -20,15 +18,6 @@ import (
 // docs/DEDICATED_SERVERS_PLAN.md takes the rest over.
 
 const noticeUnavailable = "Server:Unavailable"
-
-// errApplication marks a fault in the application's own settings.
-var errApplication = errors.New("application settings")
-
-// lobbyFault: trying again soon cannot help, and it is this game's doing. A
-// cluster that is down or full is not.
-func lobbyFault(err error) bool {
-	return errors.Is(err, errApplication) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apierrors.IsForbidden(err)
-}
 
 // noteFailure counts a failed server against its lobby, and tells the members when
 // it was the last try. `worked`: the server had done its job for a while, so the

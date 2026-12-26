@@ -27,6 +27,9 @@ import (
 var ctx = context.Background()
 var namespace = "vgn-app"
 var clientset kubernetes.Interface
+
+// watchClient has no time limit on a request: a watch is one that stays open.
+var watchClient kubernetes.Interface
 var clientMutex sync.RWMutex
 var clusterLifecycle sync.Mutex
 var portRange = []int32{30000, 30030}
@@ -59,7 +62,13 @@ func Initialize() error {
 func ConfigureClient(client kubernetes.Interface) {
 	clientMutex.Lock()
 	defer clientMutex.Unlock()
-	clientset = client
+	clientset, watchClient = client, client
+}
+
+func getWatchClient() kubernetes.Interface {
+	clientMutex.RLock()
+	defer clientMutex.RUnlock()
+	return watchClient
 }
 
 func getClient() kubernetes.Interface {
@@ -75,7 +84,15 @@ func configureFromConfig(config *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	ConfigureClient(client)
+	patient := rest.CopyConfig(config)
+	patient.Timeout = 0
+	watching, err := kubernetes.NewForConfig(patient)
+	if err != nil {
+		return err
+	}
+	clientMutex.Lock()
+	defer clientMutex.Unlock()
+	clientset, watchClient = client, watching
 	return nil
 }
 

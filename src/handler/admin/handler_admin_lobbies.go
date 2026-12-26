@@ -5,6 +5,7 @@ import (
 	"math"
 	"viral-game-network/src/database/repository"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/serverevents"
 	form_builder "viral-game-network/src/utils/form_builder"
 	"viral-game-network/src/utils/pagination"
 
@@ -100,6 +101,7 @@ func Handle_Lobbies_Create_Crud(c fiber.Ctx) error {
 			"message": fmt.Sprintf("Lobby Create: Failed %s", err),
 		})
 	}
+	serverevents.Look(lobby.ModelID())
 
 	return c.JSON(fiber.Map{
 		"status":  "success",
@@ -213,6 +215,7 @@ func Handle_Lobbies_Delete_Crud(c fiber.Ctx) error {
 			"message": fmt.Sprintf("Lobby Delete: %s", err),
 		})
 	}
+	serverevents.Look(lobby.ModelID())
 
 	return c.JSON(fiber.Map{
 		"status":   "success",

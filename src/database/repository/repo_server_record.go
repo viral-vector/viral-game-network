@@ -88,6 +88,29 @@ func WriteServerRecord(lobby *dbtype.Lobby, record gameserver.Record) error {
 	return err
 }
 
+// ServerWork lists the lobbies the server worker has to look at: of games with
+// dedicated servers, and those a server record names, open or closed.
+func ServerWork() ([]string, error) {
+	rows, err := database.Query[struct {
+		Label string `json:"label"`
+	}](`
+		SELECT <string>record::id(id) AS label FROM Lobby WHERE ->Lobby_Application.out.server_mode CONTAINS $mode;
+		SELECT guid AS label FROM Server;`,
+		map[string]interface{}{"mode": dbtype.ServerModeDedicated})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Label != "" && !seen[row.Label] {
+			seen[row.Label] = true
+			ids = append(ids, "Lobby:"+row.Label)
+		}
+	}
+	return ids, nil
+}
+
 // SetServerAddress stores where players reach a lobby's server.
 func SetServerAddress(id, address string, port int32) error {
 	_, err := database.Query[any](`UPDATE type::record($id) SET address=$address, port=$port WHERE address != $address OR port != $port;`,

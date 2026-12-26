@@ -31,8 +31,9 @@ const (
 	LobbyChatBurst   = 40.0
 	LobbySignalRate  = 50.0
 	LobbySignalBurst = 200.0
-	// Refused frames a socket may go on sending before it is closed.
-	LobbyRefusedRate  = 10.0
+	// Refused frames a socket may go on sending before it is closed. Few a second, or
+	// a server slowed down by a flood would not notice it.
+	LobbyRefusedRate  = 1.0
 	LobbyRefusedBurst = 100.0
 )
 

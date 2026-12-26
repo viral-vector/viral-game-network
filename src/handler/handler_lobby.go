@@ -9,6 +9,7 @@ import (
 	dbtype "viral-game-network/src/database/type"
 	"viral-game-network/src/ministration"
 	"viral-game-network/src/pubsub"
+	"viral-game-network/src/serverevents"
 	"viral-game-network/src/utils/pagination"
 
 	"github.com/gofiber/contrib/v3/websocket"
@@ -146,6 +147,8 @@ func Handle_LeaveLobby(c fiber.Ctx) error {
 	if err := repository.LeaveLobby(c.Params("id"), user); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "error", "message": "Error leaving lobby: " + err.Error()})
 	}
+	// The last to leave closes it.
+	serverevents.Look(c.Params("id"))
 	return c.JSON(fiber.Map{"status": "success"})
 }
 
@@ -188,6 +191,7 @@ func Handle_HostLobby(c fiber.Ctx) error {
 		})
 	}
 
+	serverevents.Look(lobby.ModelID())
 	return c.JSON(fiber.Map{
 		"status": "success",
 		"data":   lobby,

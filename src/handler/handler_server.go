@@ -8,6 +8,7 @@ import (
 	"viral-game-network/src/auth"
 	"viral-game-network/src/database/repository"
 	"viral-game-network/src/ministration"
+	"viral-game-network/src/serverevents"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -102,6 +103,7 @@ func Handle_TickHost(c fiber.Ctx) error {
 	if lobby.Lobby_Server.Status != "Online" {
 		msg := "Server:Online"
 		ministration.Service_Lobby_Notify(lobby.ID.String(), msg, "")
+		serverevents.Look(lobby.ModelID())
 	}
 
 	return c.JSON(fiber.Map{

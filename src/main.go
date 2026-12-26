@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"viral-game-network/src/auth"
 	"viral-game-network/src/database"
 	"viral-game-network/src/job"
 	"viral-game-network/src/k8"
+	"viral-game-network/src/serverworker"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/static"
@@ -28,7 +32,13 @@ func main() {
 	cmd := os.Getenv("VNET_JOB_NAME")
 	// Start app in env
 	log.Println("Starting VGN", cmd)
-	if cmd != "" {
+	if cmd == serverworker.JobName {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := serverworker.Main(ctx); err != nil {
+			log.Fatalf("server worker: %v", err)
+		}
+	} else if cmd != "" {
 		ServeCMD(cmd)
 	} else {
 		ServeApp()

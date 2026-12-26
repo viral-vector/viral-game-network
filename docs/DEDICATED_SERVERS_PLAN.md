@@ -1,7 +1,7 @@
 # Dedicated servers: from scheduled jobs to an event-driven worker
 
-Status, 2026-12-24: step 1 (the limits on today's jobs) is done. This is step 2: W1 and W2 are done
-(branch `server-worker`), W3 is next.
+Status, 2026-12-24: step 1 (the limits on today's jobs) is done. This is step 2: W1 to W4 are built,
+and the worker can run beside the jobs without acting. W5 is next.
 
 ## Why
 
@@ -26,8 +26,8 @@ looks at everything anyway. This is how Kubernetes' own controllers work; `clien
 already a dependency, has the parts.
 
 ```
- lobby made, joined, left ─┐
- heartbeat, server says bye ├─> queue of lobby ids ─> worker: read, decide, act
+ lobby made, left, closed ──┐
+ a server's first heartbeat ├─> queue of lobby ids ─> worker: read, decide, act
  pod or node changed ───────┤     (one entry a lobby)        │
  sweep every 30 s ──────────┘            ^                   │
                                          └── look again in N s (retry, deadline)
@@ -77,14 +77,16 @@ none.
       `Server` (`WriteServerRecord`, one a lobby). Deadlines follow from `started` and the heartbeat, so
       none is stored. Nothing writes a state yet, and the jobs' servers have none. The fields step 1
       put on the lobby go with the jobs in W6.
-- [ ] **W3 The worker.** Queue with retries and one entry a lobby (`workqueue`), pod and node watches
-      (informers), the sweep, leader election, a health endpoint. It acts through the functions the
-      jobs use today.
-- [ ] **W4 The events.** The web process publishes a lobby's id when it is made, joined, left or
-      closed, and on a server's first heartbeat. `POST /api/host/:id/bye`, for a server that ends
-      on purpose.
+- [x] **W3 The worker.** `src/serverworker`: a queue with retries and one entry a lobby, a watch on the
+      pods, the sweep, a lease for the lead, a health endpoint. It only logs what it would do until
+      `VNET_SERVER_WORKER=act`. It takes over servers the jobs made. Nodes are not watched: a node
+      that goes takes its pods along, and those are.
+- [x] **W4 The events.** `src/serverevents`: the web process names a lobby that is made, left or
+      closed, or whose server reports for the first time. Not needed: "joined", which changes
+      nothing for the server, and a call to say bye, since a server that exits is told of by the
+      cluster at once.
 - [ ] **W5 Lobby expiry and cluster events** move in: expiry is a deadline like the others.
-- [ ] **W6 The change-over.** A worker that only logs what it would do, beside the jobs, until both
+- [ ] **W6 The change-over.** The worker without `act`, beside the jobs, until both
       agree for a day. Then the worker acts and the jobs are deleted, `job.Start` and
       `robfig/cron` with them.
 - [ ] **W7 What an operator sees.** Servers by state, time from request to ready, failures by reason, as

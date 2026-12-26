@@ -136,7 +136,7 @@ func TestLobbySocketRoutesSignalsToOneMember(t *testing.T) {
 	}
 
 	// A flood of refused frames closes the socket.
-	hostSocket.SetReadDeadline(time.Now().Add(20 * time.Second))
+	hostSocket.SetReadDeadline(time.Now().Add(60 * time.Second))
 	go func() {
 		for range 5000 {
 			if hostSocket.WriteMessage(websocket.TextMessage, []byte(bad)) != nil {
