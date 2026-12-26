@@ -3,12 +3,25 @@ package k8_k3d
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestMain keeps these tests from a real cluster. Their k3d is a shell script, which
+// Windows does not find: it would run an installed k3d instead, and one of them
+// deletes the cluster viral-game-network.
+func TestMain(m *testing.M) {
+	if runtime.GOOS == "windows" {
+		fmt.Println("skipped: the fake k3d needs a Unix shell")
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestClusterCommands(t *testing.T) {
 	dir := t.TempDir()
