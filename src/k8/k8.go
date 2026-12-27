@@ -635,6 +635,20 @@ func DeleteServerPod(label string) error {
 	return nil
 }
 
+// DropServerPod takes a pod out of the cluster without its node's word that it ended,
+// unless it has been replaced by another of its name.
+func DropServerPod(pod *v1.Pod) error {
+	clientset := getClient()
+	if clientset == nil {
+		return fmt.Errorf("K8 Error: Cluster Not Running")
+	}
+	now := int64(0)
+	return clientset.CoreV1().Pods(namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{
+		GracePeriodSeconds: &now,
+		Preconditions:      &metav1.Preconditions{UID: &pod.UID},
+	})
+}
+
 // Helper function to get the external IP of a node
 func GetNodeExternalIP(node *v1.Node) string {
 	if node == nil {

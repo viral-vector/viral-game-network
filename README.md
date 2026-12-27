@@ -127,7 +127,8 @@ second of what happens to a server, where they act when they are next run. Run t
 two copies, outside the `vgn-app` namespace, where `lobby_server_stewardship` ends every
 pod without a lobby; one leads, the other takes over within 15 seconds, or at once when the first is stopped. As it is it only logs
 what it would do, so it can run beside the jobs. With `VNET_SERVER_WORKER=act` it does
-it: stop the jobs first. It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness
+it: stop the jobs first, and have every web process on this version (an older one does not
+store heartbeats where the worker reads them). It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness
 probe, and its credentials must also allow `watch` on pods and events and `get`, `create` and
 `update` on `leases` in `vgn-app`.
 

@@ -234,6 +234,43 @@ func TestAnObserverChangesNothing(t *testing.T) {
 	}
 }
 
+// The node of a server is gone: its pod is told to end and never does.
+func TestAPodOnADeadNodeIsDropped(t *testing.T) {
+	client := cluster(t, 2)
+	w := New(true)
+	lobby := room(t, game(t, "game", dbtype.ServerModeDedicated))
+	look(t, w, lobby)
+	first := pod(client, lobby)
+	stuck := first.DeepCopy()
+	at := metav1.NewTime(time.Now().Add(-10 * time.Second))
+	stuck.DeletionTimestamp = &at
+	if _, err := client.CoreV1().Pods("vgn-app").Update(context.Background(), stuck, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if again := look(t, w, lobby); again <= 0 || pod(client, lobby) == nil || podsMade(client) != 1 {
+		t.Fatalf("a pod that may still end was dropped; looks again in %v", again)
+	}
+	w.now = func() time.Time { return time.Now().Add(time.Minute) }
+	look(t, w, lobby)
+	var dropped *metav1.DeleteOptions
+	for _, action := range client.Actions() {
+		if drop, ok := action.(ktesting.DeleteActionImpl); ok && drop.GetResource().Resource == "pods" {
+			dropped = &drop.DeleteOptions
+		}
+	}
+	if dropped == nil || dropped.GracePeriodSeconds == nil || *dropped.GracePeriodSeconds != 0 || dropped.Preconditions == nil || dropped.Preconditions.UID == nil {
+		t.Fatalf("the pod was not dropped at once, and it alone: %+v", dropped)
+	}
+	// Its loss is noted, and after the wait of a first try the next one is made.
+	for _, later := range []time.Duration{2 * time.Minute, 3 * time.Minute} {
+		w.now = func() time.Time { return time.Now().Add(later) }
+		look(t, w, lobby)
+	}
+	if now := pod(client, lobby); now == nil || now.DeletionTimestamp != nil || podsMade(client) != 2 {
+		t.Fatalf("no new server: %d made, %+v", podsMade(client), now)
+	}
+}
+
 // Servers the scheduled jobs made are taken over as they stand.
 func TestTheJobsServersAreTakenOver(t *testing.T) {
 	client := cluster(t, 1)
@@ -244,8 +281,11 @@ func TestTheJobsServersAreTakenOver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repository.LinkLobbyServer(lobby, server); err != nil {
-			t.Fatal(err)
+		// The job may have been stopped before it linked the two.
+		if lobby != played {
+			if err := repository.LinkLobbyServer(lobby, server); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err := repository.TickServer(server.ModelID()); err != nil {
 			t.Fatal(err)
@@ -257,8 +297,11 @@ func TestTheJobsServersAreTakenOver(t *testing.T) {
 	made := podsMade(client)
 	w := New(true)
 	look(t, w, played)
-	if server, _ := record(t, played); server == nil || server.Status != "Online" || pod(client, played) == nil {
-		t.Fatalf("a played server was ended: %+v", server)
+	if server, now := record(t, played); now == nil || now.State != gameserver.Ready || now.Heartbeat.IsZero() || server.Status != "Online" || pod(client, played) == nil {
+		t.Fatalf("a played server was not taken over as it stands: %+v %+v", server, now)
+	}
+	if now, err := repository.GetLobby(played.ModelID()); err != nil || now.Lobby_Server == nil {
+		t.Fatalf("its lobby does not know it: %+v %v", now, err)
 	}
 	old, _ := record(t, silent)
 	hoursAgo := func(hours int) string {

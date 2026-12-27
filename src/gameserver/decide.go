@@ -43,9 +43,11 @@ const (
 )
 
 // Pod is a lobby's pod in the cluster. Leaving: it was told to end and still does.
+// Stuck: and it should long have, so its node is gone or out of reach.
 type Pod struct {
 	Phase   Phase
 	Leaving bool
+	Stuck   bool
 }
 
 // Facts are what is true of one lobby now.
@@ -76,6 +78,8 @@ const (
 	Start Act = "start"
 	// Stop: tell the pod to end.
 	Stop Act = "stop"
+	// Drop: take the pod out of the cluster without its node's word that it ended.
+	Drop Act = "drop"
 	// Forget: delete the record.
 	Forget Act = "forget"
 )
@@ -111,6 +115,10 @@ func Decide(facts Facts, policy Policy, now time.Time) Step {
 func serve(facts Facts, policy Policy, now time.Time) Step {
 	record, pod := facts.Record, facts.Pod
 	if pod != nil && pod.Leaving {
+		if pod.Stuck && !(facts.LobbyOpen && record != nil && now.Sub(record.Heartbeat) <= policy.HeartbeatTimeout) {
+			return Step{Act: Drop}
+		}
+		// A server that still reports is played on: only the cluster has lost sight of it.
 		// Its name and port are free only when it has gone.
 		return Step{Act: Rest, Again: leavingCheck}
 	}

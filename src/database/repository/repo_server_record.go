@@ -41,6 +41,16 @@ func ServerRecord(server *dbtype.Server) *gameserver.Record {
 	}
 }
 
+// AdoptServer gives a server the jobs made the worker's record. The jobs kept its last
+// report in date_updated; one that comes in meanwhile is newer and stays.
+func AdoptServer(lobby *dbtype.Lobby, server *dbtype.Server, record gameserver.Record) error {
+	if _, err := database.Query[any](`UPDATE type::record($id) SET last_heartbeat=$heartbeat WHERE date_updated=$read;`,
+		map[string]interface{}{"id": server.ModelID(), "heartbeat": stamp(record.Heartbeat), "read": server.Date_Updated}); err != nil {
+		return err
+	}
+	return WriteServerRecord(lobby, record)
+}
+
 // serverStatus is what clients read (Server.status), in the words they know.
 func serverStatus(record gameserver.Record) string {
 	switch record.State {
@@ -78,6 +88,9 @@ func WriteServerRecord(lobby *dbtype.Lobby, record gameserver.Record) error {
 		} ELSE {
 			UPDATE $server SET status=$status, state=$state, started=$started,
 				attempts=$attempts, next_try=$next, reason=$reason;
+			IF array::len(SELECT * FROM Lobby_Server WHERE in=type::record($lobby) AND out=$server) = 0 {
+				RELATE (type::record($lobby))->Lobby_Server->$server;
+			};
 		};
 		COMMIT TRANSACTION;`,
 		map[string]interface{}{

@@ -34,6 +34,10 @@ const (
 	busyCheck = time.Second
 	// fullCheck: no node has a port free.
 	fullCheck = 10 * time.Second
+	// stuckAfter: a pod that should have ended this long ago is on a node that is gone.
+	stuckAfter = time.Minute
+	// droppedCheck: when to look at a dropped pod again, should the watch say nothing.
+	droppedCheck = 10 * time.Second
 	// mostSteps a lobby can need in one look; more is a fault of ours.
 	mostSteps = 20
 )
@@ -97,7 +101,7 @@ func (w *Worker) next(ctx context.Context) bool {
 
 func (w *Worker) look(ctx context.Context, id string) (again time.Duration, err error) {
 	if !w.Acts {
-		now, err := readScene(id)
+		now, err := readScene(id, w.now())
 		if err != nil {
 			return 0, err
 		}
@@ -128,9 +132,16 @@ func (w *Worker) settle(ctx context.Context, id string) (time.Duration, error) {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		now, err := readScene(id)
+		now, err := readScene(id, w.now())
 		if err != nil {
 			return 0, err
+		}
+		if now.lobby != nil && now.server != nil && now.server.State == "" {
+			if err := repository.AdoptServer(now.lobby, now.server, *now.facts.Record); err != nil {
+				return 0, err
+			}
+			log.Printf("[server worker]: took over the server of %s, %s", id, now.facts.Record.State)
+			continue
 		}
 		if err := now.placeKnown(); err != nil {
 			return 0, err
@@ -171,6 +182,13 @@ func (w *Worker) do(ctx context.Context, now *scene, step gameserver.Step) (time
 			return 0, err
 		}
 		return 0, nil
+	case gameserver.Drop:
+		log.Printf("[server worker]: dropping the pod of %s, its node does not answer", now.id)
+		if err := k8.DropServerPod(now.pod); err != nil && !apierrors.IsNotFound(err) {
+			return 0, err
+		}
+		// The watch tells when it has gone, which something may hold up.
+		return droppedCheck, nil
 	case gameserver.Forget:
 		return 0, repository.DelServer(now.server.ModelID(), now.server)
 	case gameserver.Start:
@@ -221,7 +239,7 @@ type scene struct {
 	facts     gameserver.Facts
 }
 
-func readScene(id string) (*scene, error) {
+func readScene(id string, at time.Time) (*scene, error) {
 	now := &scene{id: id, label: strings.TrimPrefix(id, lobbyPrefix)}
 	var err error
 	if now.lobby, err = repository.GetLobby(id); err != nil {
@@ -248,7 +266,11 @@ func readScene(id string) (*scene, error) {
 		now.facts.Wanted = now.lobby.Lobby_Application.Server_Mode == dbtype.ServerModeDedicated
 	}
 	if now.pod != nil {
-		now.facts.Pod = &gameserver.Pod{Phase: gameserver.Phase(now.pod.Status.Phase), Leaving: now.pod.DeletionTimestamp != nil}
+		now.facts.Pod = &gameserver.Pod{Phase: gameserver.Phase(now.pod.Status.Phase)}
+		if end := now.pod.DeletionTimestamp; end != nil {
+			// The time it had to end by.
+			now.facts.Pod.Leaving, now.facts.Pod.Stuck = true, at.Sub(end.Time) > stuckAfter
+		}
 		if now.facts.Pod.Phase == "" {
 			now.facts.Pod.Phase = gameserver.Pending
 		}

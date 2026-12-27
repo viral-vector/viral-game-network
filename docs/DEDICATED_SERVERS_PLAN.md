@@ -1,7 +1,7 @@
 # Dedicated servers: from scheduled jobs to an event-driven worker
 
 Status, 2026-12-26: step 1 (the limits on today's jobs) is done. This is step 2: W1 to W5 are built,
-and the worker can run beside the jobs without acting. W6 is next.
+and W6 has been tried on a test cluster; it now needs the deployed one.
 
 ## Why
 
@@ -90,9 +90,16 @@ none.
       lobbies of games without servers too. Cluster events come from a watch, not a list each second,
       and all of them again every five minutes, should the database have been away. A lobby of a game
       without servers is in use while a member is connected to its socket (the web process says so).
-- [ ] **W6 The change-over.** The worker without `act`, beside the jobs, until both
-      agree for a day. Then the worker acts and the jobs are deleted, `job.Start` and
-      `robfig/cron` with them.
+- [ ] **W6 The change-over.**
+      - [x] Tried on a k3d cluster with only the rights README.md lists (`scripts/cluster-trial`): beside the
+        jobs it changed nothing; in their place it kept the servers in play, gave a new lobby its server
+        in 4 s and a lost one in 4 s, and a machine that died with three servers cost their lobbies 2.5
+        minutes. That showed two things to change: it now writes a state for the servers it takes over,
+        and drops a pod whose node does not say it ended for a minute (`gameserver.Drop`), unless its
+        server still reports.
+      - [ ] Every web process on W2 (6ef38c8) or later: the worker reads the heartbeats those store.
+      - [ ] On the deployed cluster, without `act`, beside the jobs until both agree for a day.
+      - [ ] `act`, and the jobs are deleted, `job.Start` and `robfig/cron` with them.
 - [ ] **W7 What an operator sees.** Servers by state, time from request to ready, failures by reason, as
       Prometheus metrics; in the admin panel the state, reason and tries, and a "try again" button.
 

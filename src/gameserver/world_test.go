@@ -21,6 +21,8 @@ type world struct {
 	made     int
 	history  []string
 	deadlies float64
+	// dead: the node its pod is on; what is told to end there never does.
+	dead bool
 }
 
 func (w *world) say(format string, args ...any) {
@@ -51,6 +53,9 @@ func (w *world) look() time.Duration {
 		case Stop:
 			w.pod.Leaving, w.gone = true, w.now.Add(time.Duration(w.rng.Intn(30))*time.Second)
 			w.say("told to end")
+		case Drop:
+			w.pod = nil
+			w.say("dropped")
 		case Start:
 			if w.pod != nil {
 				w.t.Fatalf("a second pod\n%v", w.history)
@@ -76,8 +81,13 @@ func (w *world) run(length time.Duration, happen func() bool) {
 	next, sweep := w.now, w.now
 	for end := w.now.Add(length); w.now.Before(end); w.now = w.now.Add(time.Second) {
 		told := happen()
-		if w.pod != nil && w.pod.Leaving && !w.now.Before(w.gone) {
-			w.pod, told = nil, true
+		if w.pod != nil && w.pod.Leaving {
+			switch {
+			case w.dead:
+				w.pod.Stuck = w.now.After(w.gone.Add(time.Minute))
+			case !w.now.Before(w.gone):
+				w.pod, told = nil, true
+			}
 		}
 		if told && w.rng.Float64() < 0.3 {
 			told = false
@@ -175,6 +185,33 @@ func TestACrashingServerIsGivenUp(t *testing.T) {
 		})
 		if w.made != limits.MaxAttempts || w.record.State != Failed || w.pod != nil {
 			t.Fatalf("seed %d: %d servers made, %+v", seed, w.made, w.record)
+		}
+	}
+}
+
+// A node dies with a server on it: the lobby gets another one elsewhere.
+func TestADeadNodeCostsNoLobbyItsServer(t *testing.T) {
+	for seed := range int64(50) {
+		w := newWorld(t, seed)
+		report := func() bool {
+			if w.dead || w.pod == nil || w.pod.Leaving {
+				return false
+			}
+			w.pod.Phase = Running
+			w.record.Heartbeat = w.now
+			return false
+		}
+		w.run(5*time.Minute, report)
+		w.dead = true
+		made := w.made
+		w.run(10*time.Minute, func() bool {
+			if w.made > made {
+				w.dead = false
+			}
+			return report()
+		})
+		if w.made != made+1 || w.record.State != Ready || w.pod == nil || w.pod.Leaving {
+			t.Fatalf("seed %d: %d servers made after the node died, %+v\n%v", seed, w.made-made, w.record, w.history)
 		}
 	}
 }
