@@ -72,9 +72,10 @@ func WatchEvents(ctx context.Context, again time.Duration, seen func(*v1.Event))
 }
 
 const (
-	leaseFor = 15 * time.Second
-	// heldFor: work goes on this long after the last word that the lease is ours, a
-	// little less than others wait for it.
+	leaseFor = 30 * time.Second
+	// heldFor: work goes on this long after the last word that the lease is ours. What
+	// is left of the lease is for what it is doing to end: one request to the cluster
+	// may take 15 s.
 	heldFor = 13 * time.Second
 	// stopWait: how long work that was told to end may take, inside the cluster's 30 s.
 	stopWait = 20 * time.Second
@@ -111,8 +112,9 @@ func Lead(ctx context.Context, name, identity string, work func(context.Context)
 			Client:     client.CoordinationV1(),
 			LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
 		},
-		doubt:  time.AfterFunc(heldFor, stop),
-		finish: finish,
+		doubt:   time.AfterFunc(heldFor, stop),
+		holdFor: heldFor,
+		finish:  finish,
 	}
 	lock.doubt.Stop()
 	defer lock.doubt.Stop()
@@ -150,13 +152,14 @@ func Lead(ctx context.Context, name, identity string, work func(context.Context)
 // frees a lease it failed to renew before it says that it is lost.
 type heldLock struct {
 	resourcelock.Interface
-	// doubt goes off when the lease was not renewed for heldFor.
-	doubt  *time.Timer
-	finish func()
+	// doubt goes off when the lease was not renewed for holdFor.
+	doubt   *time.Timer
+	holdFor time.Duration
+	finish  func()
 }
 
 func (l *heldLock) Create(ctx context.Context, record resourcelock.LeaderElectionRecord) error {
-	return l.held(l.Interface.Create(ctx, record))
+	return l.held(time.Now(), l.Interface.Create(ctx, record))
 }
 
 func (l *heldLock) Update(ctx context.Context, record resourcelock.LeaderElectionRecord) error {
@@ -164,12 +167,14 @@ func (l *heldLock) Update(ctx context.Context, record resourcelock.LeaderElectio
 		l.finish()
 		return l.Interface.Update(ctx, record)
 	}
-	return l.held(l.Interface.Update(ctx, record))
+	return l.held(time.Now(), l.Interface.Update(ctx, record))
 }
 
-func (l *heldLock) held(err error) error {
+// held counts from when the renewal was asked for: others count from when it was
+// stored, and the answer may be slow.
+func (l *heldLock) held(asked time.Time, err error) error {
 	if err == nil {
-		l.doubt.Reset(heldFor)
+		l.doubt.Reset(l.holdFor - time.Since(asked))
 	}
 	return err
 }

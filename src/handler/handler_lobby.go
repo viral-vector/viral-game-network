@@ -77,6 +77,8 @@ func Handle_SetLobby(c fiber.Ctx) error {
 			"message": "Error setting lobby",
 		})
 	}
+	// Another game may want a server, or none.
+	serverevents.Look(c.Params("id"))
 
 	return c.JSON(fiber.Map{
 		"status": "success",

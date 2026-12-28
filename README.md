@@ -125,7 +125,7 @@ while a member is connected to its socket, for up to the same 12 hours
 servers, closes lobbies nobody uses and records what the cluster says. It acts within a
 second of what happens to a server, where they act when they are next run. Run the image with `VNET_JOB_NAME=server_worker` as a deployment of
 two copies, outside the `vgn-app` namespace, where `lobby_server_stewardship` ends every
-pod without a lobby; one leads, the other takes over within half a minute of a crash, or at once when the first is stopped. As it is it only logs
+pod without a lobby; one leads, the other takes over within 40 seconds of a crash, or at once when the first is stopped. As it is it only logs
 what it would do, so it can run beside the jobs. With `VNET_SERVER_WORKER=act` it does
 it: stop the jobs first, and have every web process on this version (an older one does not
 store heartbeats where the worker reads them). It answers on port 8081 (`VNET_WORKER_PORT`) for a liveness

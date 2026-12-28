@@ -128,13 +128,14 @@ func TouchPlayedLobby(id string, maxAge time.Duration) error {
 const touchedLately = 20 * time.Second
 
 // TouchOccupiedLobby keeps a lobby from expiring while a member is connected to it, as
-// TouchPlayedLobby does. One with a dedicated server that reports is that server's to
-// keep: it knows whether it is played on.
+// TouchPlayedLobby does. One with a dedicated server that runs and reports is that
+// server's to keep: it knows whether it is played on.
 func TouchOccupiedLobby(id string, maxAge time.Duration) error {
 	now := time.Now().UTC()
 	_, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$now
 		WHERE date_created >= $oldest AND (date_updated ?? '') < $lately
-			AND ->Lobby_Server.out.last_heartbeat ALLINSIDE ['', NONE];`,
+			AND (->Lobby_Server.out.last_heartbeat ALLINSIDE ['', NONE]
+				OR ->Lobby_Server.out.state ANYINSIDE ['requested', 'failed', 'ended']);`,
 		map[string]interface{}{"id": id, "now": now.Format(time.RFC3339), "oldest": now.Add(-maxAge).Format(time.RFC3339), "lately": now.Add(-touchedLately).Format(time.RFC3339)})
 	return err
 }
@@ -253,8 +254,13 @@ func patchLobbyTransaction(id string, patch *LobbyPatch) (*dbtype.Lobby, error) 
 		if app == nil || app.ID == nil {
 			return nil, fmt.Errorf("application not found")
 		}
-		if serverRuns(current.Lobby_Server) && (current.Lobby_Application == nil || app.ModelID() != current.Lobby_Application.ModelID()) {
-			return nil, fmt.Errorf("stop the lobby server before changing application")
+		if current.Lobby_Application == nil || app.ModelID() != current.Lobby_Application.ModelID() {
+			if serverRuns(current.Lobby_Server) {
+				return nil, fmt.Errorf("stop the lobby server before changing application")
+			}
+			// The tries and failures on record were another game's.
+			query += ` DELETE FROM Server WHERE guid = $guid;`
+			params["guid"] = strings.TrimPrefix(id, "Lobby:")
 		}
 		params["application"] = app.ModelID()
 		query += ` DELETE FROM Lobby_Application WHERE in=type::record($lobby);

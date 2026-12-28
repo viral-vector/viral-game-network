@@ -168,23 +168,24 @@ func TestTouchOccupiedLobby(t *testing.T) {
 	support.Storage(t)
 	const long = "2020-01-01T00:00:00Z"
 	for name, tc := range map[string]struct {
-		server   bool
+		server   gameserver.State
 		reported string
 		age      time.Duration
 		kept     bool
 	}{
-		"hosted by a player":        {false, "", time.Minute, true},
-		"its server reports":        {true, "2020-01-01T00:00:00.000Z", time.Minute, false},
-		"its server never reported": {true, "", time.Minute, true},
-		"open for too long":         {false, "", 2 * time.Hour, false},
+		"hosted by a player":        {"", "", time.Minute, true},
+		"its server reports":        {gameserver.Ready, "2020-01-01T00:00:00.000Z", time.Minute, false},
+		"its server never reported": {gameserver.Ready, "", time.Minute, true},
+		"its server gave up":        {gameserver.Failed, "2020-01-01T00:00:00.000Z", time.Minute, true},
+		"open for too long":         {"", "", 2 * time.Hour, false},
 	} {
 		app, users := lobbyFixture(t, strings.ReplaceAll(name, " ", "-"), "Host")
 		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tc.server {
-			if err := WriteServerRecord(lobby, gameserver.Record{State: gameserver.Ready}); err != nil {
+		if tc.server != "" {
+			if err := WriteServerRecord(lobby, gameserver.Record{State: tc.server}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -219,6 +220,30 @@ func TestTouchOccupiedLobbyWritesSeldom(t *testing.T) {
 		}
 		if now, err := GetLobby(lobby.ModelID()); err != nil || (now.Date_Updated != used) != marked {
 			t.Errorf("used %v ago: %+v %v", ago, now, err)
+		}
+	}
+}
+
+// A lobby whose server gave up may change to another game, which starts afresh; one
+// whose server runs may not. Naming the same game again changes nothing.
+func TestChangingTheGameDropsTheOldServersRecord(t *testing.T) {
+	support.Storage(t)
+	app, users := lobbyFixture(t, "one", "Host")
+	other, _ := lobbyFixture(t, "two", "Somebody")
+	for state, allowed := range map[gameserver.State]bool{gameserver.Failed: true, gameserver.Ready: false} {
+		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteServerRecord(lobby, gameserver.Record{State: state, Attempts: 5}); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := PatchLobby(lobby.ModelID(), &LobbyPatch{Lobby_Application: app}); err != nil || now.Lobby_Server == nil {
+			t.Fatalf("%s: the same game again: %+v %v", state, now, err)
+		}
+		now, err := PatchLobby(lobby.ModelID(), &LobbyPatch{Lobby_Application: other})
+		if (err == nil) != allowed || allowed && (now.Lobby_Server != nil || now.Lobby_Application.ModelID() != other.ModelID()) {
+			t.Errorf("%s: %+v %v", state, now, err)
 		}
 	}
 }

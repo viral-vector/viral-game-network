@@ -489,7 +489,8 @@ func TestALostLeaseEndsTheWorkFirst(t *testing.T) {
 			working.Store(true)
 			close(begun)
 			<-ctx.Done()
-			time.Sleep(time.Second)
+			// Longer than the other waits between two looks at the lease.
+			time.Sleep(6 * time.Second)
 			working.Store(false)
 		})
 	}()
@@ -504,7 +505,7 @@ func TestALostLeaseEndsTheWorkFirst(t *testing.T) {
 		if both {
 			t.Fatal("two at work at once")
 		}
-	case <-time.After(40 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("nobody took over")
 	}
 	if err := <-over; err == nil {

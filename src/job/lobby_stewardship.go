@@ -92,9 +92,6 @@ func runLobbyStewardship(ctx context.Context, lobby *dbtype.Lobby) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Notify lobby users.
-		msg := "Server:Lobby Closed"
-		ministration.Service_Lobby_Notify(lobby.ID.String(), msg, "")
 		log.Printf("[Job_Lobby_Stewardship]: Closing lobby %s", lobby.ID.String())
 		if ctx.Err() != nil {
 			return
@@ -114,6 +111,8 @@ func runLobbyStewardship(ctx context.Context, lobby *dbtype.Lobby) {
 			log.Printf("[Job_Lobby_Stewardship]ERROR: deleting lobby %s: %v", lobby.ID.String(), err)
 			return
 		}
+		// After it, not before: a socket whose lobby has gone passes this on once.
+		ministration.Service_Lobby_Notify(lobby.ID.String(), ministration.LobbyClosed, "")
 		serverevents.Look(lobby.ModelID())
 	}
 }

@@ -114,7 +114,7 @@ players; W3 to W6 are the change itself.
 | Every state and deadline | W1's table tests |
 | Lost, repeated and reordered events | the worker against the fake cluster, events dropped and shuffled at random: the end state must be the same |
 | A worker that dies at any step | stop it after each write in turn, start another: one pod, one port, one record a lobby |
-| Two workers | both started: one acts; the leader is killed, the other acts within half a minute |
+| Two workers | both started: one acts; the leader is killed, the other acts within 40 s |
 | Speed | 100 lobbies at once: all have pods within 60 s, no port twice |
 | On a real cluster | k3d: a good image, a missing one, one that exits, one that freezes, a node taken away |
 
