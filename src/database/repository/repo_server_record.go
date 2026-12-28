@@ -41,6 +41,19 @@ func ServerRecord(server *dbtype.Server) *gameserver.Record {
 	}
 }
 
+// serverRuns: a lobby's server has a pod. The worker keeps a record of one that waits
+// for its turn, or that is over.
+func serverRuns(server *dbtype.Server) bool {
+	if server == nil {
+		return false
+	}
+	switch gameserver.State(server.State) {
+	case gameserver.Requested, gameserver.Failed, gameserver.Ended:
+		return false
+	}
+	return true
+}
+
 // AdoptServer gives a server the jobs made the worker's record. The jobs kept its last
 // report in date_updated; one that comes in meanwhile is newer and stays.
 func AdoptServer(lobby *dbtype.Lobby, server *dbtype.Server, record gameserver.Record) error {

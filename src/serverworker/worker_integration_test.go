@@ -19,6 +19,7 @@ import (
 	"viral-game-network/src/serverevents"
 	"viral-game-network/tests/support"
 
+	coordination "k8s.io/api/coordination/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -471,6 +472,68 @@ func TestTheStandbyTakesOver(t *testing.T) {
 	}
 	stopFirst()
 	next("second")
+}
+
+// The lease cannot be renewed: the work ends before anybody else may start.
+func TestALostLeaseEndsTheWorkFirst(t *testing.T) {
+	client := cluster(t, 1)
+	var refuse, working atomic.Bool
+	client.PrependReactor("update", "leases", func(action ktesting.Action) (bool, runtime.Object, error) {
+		lease := action.(ktesting.UpdateAction).GetObject().(*coordination.Lease)
+		renewing := lease.Spec.HolderIdentity != nil && *lease.Spec.HolderIdentity == "first"
+		return refuse.Load() && renewing, nil, errors.New("the cluster does not answer")
+	})
+	begun, over := make(chan struct{}), make(chan error, 1)
+	go func() {
+		over <- k8.Lead(context.Background(), "lease", "first", func(ctx context.Context) {
+			working.Store(true)
+			close(begun)
+			<-ctx.Done()
+			time.Sleep(time.Second)
+			working.Store(false)
+		})
+	}()
+	<-begun
+	next, stop := context.WithCancel(context.Background())
+	defer stop()
+	leads := make(chan bool, 1)
+	go k8.Lead(next, "lease", "second", func(context.Context) { leads <- working.Load() })
+	refuse.Store(true)
+	select {
+	case both := <-leads:
+		if both {
+			t.Fatal("two at work at once")
+		}
+	case <-time.After(40 * time.Second):
+		t.Fatal("nobody took over")
+	}
+	if err := <-over; err == nil {
+		t.Fatal("a lost lead is no error")
+	}
+}
+
+// Players need a lobby's lock to join and leave: a look with nothing to do, or that
+// cannot read the cluster, does without it.
+func TestAnIdleLookLeavesTheLockAlone(t *testing.T) {
+	client := cluster(t, 1)
+	w := New(true)
+	lobby := room(t, game(t, "game", dbtype.ServerModeDedicated))
+	look(t, w, lobby)
+	held, err := cache.WithLock(context.Background(), "lobby-lifecycle-lock-"+label(lobby), time.Minute, func(context.Context) error {
+		if again := look(t, w, lobby); again <= busyCheck {
+			return fmt.Errorf("an idle look waited for the lock: again in %v", again)
+		}
+		client.PrependReactor("get", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("the cluster does not answer")
+		})
+		if _, err := w.look(context.Background(), lobby.ModelID()); err == nil || !strings.Contains(err.Error(), "does not answer") {
+			return fmt.Errorf("a look that cannot read said %v", err)
+		}
+		return nil
+	})
+	if err != nil || !held {
+		t.Fatal(held, err)
+	}
 }
 
 // Who is told to stop finishes first, and only then may the next one start.

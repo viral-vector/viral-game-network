@@ -38,6 +38,8 @@ const (
 	stuckAfter = time.Minute
 	// droppedCheck: when to look at a dropped pod again, should the watch say nothing.
 	droppedCheck = 10 * time.Second
+	// mostTurns: how often a look starts over because a server is to be placed.
+	mostTurns = 3
 	// mostSteps a lobby can need in one look; more is a fault of ours.
 	mostSteps = 20
 )
@@ -48,7 +50,7 @@ type Worker struct {
 	// Acts: false only says in the log what it would do.
 	Acts  bool
 	queue workqueue.TypedRateLimitingInterface[string]
-	// ports: servers are placed one at a time (Launch).
+	// ports: servers are placed one at a time (Launch). Taken before a lobby's lock.
 	ports sync.Mutex
 	// said is what an observer last logged of each lobby.
 	said sync.Map
@@ -99,68 +101,101 @@ func (w *Worker) next(ctx context.Context) bool {
 	return true
 }
 
-func (w *Worker) look(ctx context.Context, id string) (again time.Duration, err error) {
-	if !w.Acts {
+// look reads without the lobby's lock, which players need to join and leave, and takes
+// it only when there is something to do. Servers are placed one at a time, and that
+// turn is waited for before the lock is taken.
+func (w *Worker) look(ctx context.Context, id string) (time.Duration, error) {
+	for range mostTurns {
 		now, err := readScene(id, w.now())
 		if err != nil {
 			return 0, err
 		}
 		step := gameserver.Decide(now.facts, gameserver.CurrentPolicy(), w.now())
-		if !now.facts.LobbyOpen && step.Act == gameserver.Rest {
-			w.said.Delete(id)
-		} else {
-			w.observe(id, step)
+		if !w.Acts {
+			if !now.facts.LobbyOpen && step.Act == gameserver.Rest {
+				w.said.Delete(id)
+			} else {
+				w.observe(id, step)
+			}
+			return step.Again, nil
 		}
-		return step.Again, nil
+		if step.Act == gameserver.Rest && !now.adoptable() {
+			place, err := now.newPlace()
+			if err != nil || place == nil {
+				return step.Again, err
+			}
+		}
+		again, toStart, err := w.work(ctx, id, step.Act == gameserver.Start)
+		if err != nil || !toStart {
+			return again, err
+		}
 	}
-	label := strings.TrimPrefix(id, lobbyPrefix)
-	held, err := cache.WithLock(ctx, "lobby-lifecycle-lock-"+label, 60*time.Second, func(ctx context.Context) error {
+	return busyCheck, nil
+}
+
+// work settles a lobby with its lock held; toStart: what is left is to start its
+// server, which takes a turn (placing).
+func (w *Worker) work(ctx context.Context, id string, placing bool) (again time.Duration, toStart bool, err error) {
+	if placing {
+		w.ports.Lock()
+		defer w.ports.Unlock()
+	}
+	held, err := cache.WithLock(ctx, "lobby-lifecycle-lock-"+strings.TrimPrefix(id, lobbyPrefix), 60*time.Second, func(ctx context.Context) error {
 		var err error
-		again, err = w.settle(ctx, id)
+		again, toStart, err = w.settle(ctx, id, placing)
 		return err
 	})
 	if err == nil && !held {
-		return busyCheck, nil
+		return busyCheck, false, nil
 	}
-	return again, err
+	return again, toStart, err
 }
 
 // settle does step after step until there is nothing to do, and returns when to look
 // again. The lobby's lock is held.
-func (w *Worker) settle(ctx context.Context, id string) (time.Duration, error) {
+func (w *Worker) settle(ctx context.Context, id string, placing bool) (again time.Duration, toStart bool, err error) {
 	for range mostSteps {
 		if ctx.Err() != nil {
-			return 0, ctx.Err()
+			return 0, false, ctx.Err()
 		}
 		now, err := readScene(id, w.now())
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		if now.lobby != nil && now.server != nil && now.server.State == "" {
+		if now.adoptable() {
 			if err := repository.AdoptServer(now.lobby, now.server, *now.facts.Record); err != nil {
-				return 0, err
+				return 0, false, err
 			}
 			log.Printf("[server worker]: took over the server of %s, %s", id, now.facts.Record.State)
 			continue
 		}
-		if err := now.placeKnown(); err != nil {
-			return 0, err
+		place, err := now.newPlace()
+		if err != nil {
+			return 0, false, err
+		}
+		if place != nil {
+			if err := repository.SetServerAddress(now.server.ModelID(), place.Address, place.Port); err != nil {
+				return 0, false, err
+			}
 		}
 		step := gameserver.Decide(now.facts, gameserver.CurrentPolicy(), w.now())
 		if step.Act == gameserver.Rest {
-			return step.Again, nil
+			return step.Again, false, nil
+		}
+		if step.Act == gameserver.Start && !placing {
+			return 0, true, nil
 		}
 		again, err := w.do(ctx, now, step)
 		if err != nil || again > 0 {
-			return again, err
+			return again, false, err
 		}
 		if w.after != nil {
 			if err := w.after(step.Act); err != nil {
-				return 0, err
+				return 0, false, err
 			}
 		}
 	}
-	return 0, fmt.Errorf("no rest after %d steps", mostSteps)
+	return 0, false, fmt.Errorf("no rest after %d steps", mostSteps)
 }
 
 // do does one step. A time says to leave the rest for then.
@@ -172,7 +207,7 @@ func (w *Worker) do(ctx context.Context, now *scene, step gameserver.Step) (time
 			return 0, err
 		}
 		log.Printf("[server worker]: closed %s, unused", now.id)
-		tell(now.id, "Server:Lobby Closed")
+		tell(now.id, ministration.LobbyClosed)
 		return 0, nil
 	case gameserver.Write:
 		return 0, now.write(step.Record)
@@ -192,8 +227,6 @@ func (w *Worker) do(ctx context.Context, now *scene, step gameserver.Step) (time
 	case gameserver.Forget:
 		return 0, repository.DelServer(now.server.ModelID(), now.server)
 	case gameserver.Start:
-		w.ports.Lock()
-		defer w.ports.Unlock()
 		place, err := Launch(ctx, now.lobby, now.label)
 		switch {
 		case errors.Is(err, k8.ErrNoOpenPort):
@@ -359,22 +392,27 @@ func notices(record gameserver.Record, maxAttempts int) []string {
 	return told
 }
 
-// placeKnown stores where the server is reached, should its node have a new address
-// or the worker have died before it said so.
-func (now *scene) placeKnown() error {
+// adoptable: the scheduled jobs made its server, which has no state yet.
+func (now *scene) adoptable() bool {
+	return now.lobby != nil && now.server != nil && now.server.State == ""
+}
+
+// newPlace is where the server is reached when that is not what is stored: its node
+// has a new address, or the worker died before it said so. Else nil.
+func (now *scene) newPlace() (*Place, error) {
 	if now.server == nil || now.pod == nil || now.pod.Status.Phase != v1.PodRunning || now.pod.Spec.NodeName == "" {
-		return nil
+		return nil, nil
 	}
 	node, err := k8.GetNode(now.pod.Spec.NodeName)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
-	address, port := k8.GetNodeExternalIP(node), k8.GetPodHostPort(now.pod)
-	if now.server.Address == address && now.server.Port == port {
-		return nil
+	place := Place{Address: k8.GetNodeExternalIP(node), Port: k8.GetPodHostPort(now.pod)}
+	if now.server.Address == place.Address && now.server.Port == place.Port {
+		return nil, nil
 	}
-	return repository.SetServerAddress(now.server.ModelID(), address, port)
+	return &place, nil
 }

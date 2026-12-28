@@ -164,6 +164,8 @@ async function takeOver(made) {
   kube('delete', 'pod', victim.label, '-n', 'vgn-app', '--grace-period=0', '--force', '--wait=false');
   const back = await until('back', 90_000, async () => { const p = pods()[victim.label]; const r = (await servers())[victim.label]; return p && p.uid !== old && r?.status === 'Online' && r?.state === 'ready'; });
   check('lost.back', !!back, `a pod taken away: a new server online after ${back?.took.toFixed(1)} s`);
+  // Where the time goes: the worker's part, or the cluster's.
+  log(workerLogs().split('\n').filter((l) => l.includes(victim.label)).slice(-5).join('\n      '));
 
   // Killed as a crash would, with no word to the lease: its process, on its node.
   const lead = leader(), uids = pods();

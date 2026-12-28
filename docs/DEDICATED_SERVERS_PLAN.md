@@ -88,8 +88,9 @@ none.
 - [x] **W5 Lobby expiry and cluster events** move in. Expiry is a deadline like the others and comes
       before them; a lobby used between the look and the end stays open. The sweep finds expired
       lobbies of games without servers too. Cluster events come from a watch, not a list each second,
-      and all of them again every five minutes, should the database have been away. A lobby of a game
-      without servers is in use while a member is connected to its socket (the web process says so).
+      and all of them again every five minutes, should the database have been away. A lobby
+      without a server that reports is in use while a member is connected to its socket (the web process
+      says so).
 - [ ] **W6 The change-over.**
       - [x] Tried on a k3d cluster with only the rights README.md lists (`scripts/cluster-trial`): beside the
         jobs it changed nothing; in their place it kept the servers in play, gave a new lobby its server
@@ -113,7 +114,7 @@ players; W3 to W6 are the change itself.
 | Every state and deadline | W1's table tests |
 | Lost, repeated and reordered events | the worker against the fake cluster, events dropped and shuffled at random: the end state must be the same |
 | A worker that dies at any step | stop it after each write in turn, start another: one pod, one port, one record a lobby |
-| Two workers | both started: one acts; the leader is killed, the other acts within 15 s |
+| Two workers | both started: one acts; the leader is killed, the other acts within half a minute |
 | Speed | 100 lobbies at once: all have pods within 60 s, no port twice |
 | On a real cluster | k3d: a good image, a missing one, one that exits, one that freezes, a node taken away |
 

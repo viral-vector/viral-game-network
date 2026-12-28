@@ -71,42 +71,61 @@ func WatchEvents(ctx context.Context, again time.Duration, seen func(*v1.Event))
 	return nil
 }
 
-// Work that was told to end gets this long: when its process stops, inside the
-// cluster's 30 s; when the lease was lost, before another can have it.
 const (
+	leaseFor = 15 * time.Second
+	// heldFor: work goes on this long after the last word that the lease is ours, a
+	// little less than others wait for it.
+	heldFor = 13 * time.Second
+	// stopWait: how long work that was told to end may take, inside the cluster's 30 s.
 	stopWait = 20 * time.Second
-	lostWait = 4 * time.Second
 )
 
 // Lead runs work while this process holds the lease `name`, one process at a time in
 // the cluster. It waits for its turn. When ctx ends, so does work's context, and the
-// lease is given up once work has returned; Lead then returns nil. Losing the lease is
-// an error, and ends work's context too.
+// lease is given up once work has returned; Lead then returns nil. Losing the lease
+// ends work's context before another process can have it; that is an error, as is
+// work that returns by itself.
 func Lead(ctx context.Context, name, identity string, work func(context.Context)) error {
 	client := getClient()
 	if client == nil {
 		return fmt.Errorf("K8 Error: Cluster Not Running")
 	}
+	working, stop := context.WithCancel(ctx)
+	defer stop()
 	lease, giveUp := context.WithCancel(context.WithoutCancel(ctx))
 	defer giveUp()
 	var leading atomic.Bool
 	ended := make(chan struct{})
-	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
-		Name: name,
-		Lock: &resourcelock.LeaseLock{
+	finish := func() {
+		stop()
+		if leading.Load() {
+			select {
+			case <-ended:
+			case <-time.After(stopWait):
+			}
+		}
+	}
+	lock := &heldLock{
+		Interface: &resourcelock.LeaseLock{
 			LeaseMeta:  metav1.ObjectMeta{Name: name, Namespace: namespace},
 			Client:     client.CoordinationV1(),
 			LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
 		},
-		LeaseDuration: 15 * time.Second, RenewDeadline: 10 * time.Second, RetryPeriod: 2 * time.Second,
+		doubt:  time.AfterFunc(heldFor, stop),
+		finish: finish,
+	}
+	lock.doubt.Stop()
+	defer lock.doubt.Stop()
+	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+		Name: name, Lock: lock,
+		LeaseDuration: leaseFor, RenewDeadline: 10 * time.Second, RetryPeriod: 2 * time.Second,
 		ReleaseOnCancel: true,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: func(held context.Context) {
 				leading.Store(true)
+				defer giveUp()
 				defer close(ended)
-				working, stop := context.WithCancel(held)
-				defer stop()
-				defer context.AfterFunc(ctx, stop)()
+				defer context.AfterFunc(held, stop)()
 				work(working)
 			},
 			OnStoppedLeading: func() {},
@@ -116,24 +135,41 @@ func Lead(ctx context.Context, name, identity string, work func(context.Context)
 		return err
 	}
 	defer context.AfterFunc(ctx, func() {
-		if leading.Load() {
-			waitFor(ended, stopWait)
-		}
+		finish()
 		giveUp()
 	})()
 	elector.Run(lease)
 	if ctx.Err() != nil {
 		return nil
 	}
-	if leading.Load() {
-		waitFor(ended, lostWait)
-	}
+	finish()
 	return fmt.Errorf("the lead was lost")
 }
 
-func waitFor(ended <-chan struct{}, limit time.Duration) {
-	select {
-	case <-ended:
-	case <-time.After(limit):
+// heldLock is a lease that is not let go while work done under it goes on. client-go
+// frees a lease it failed to renew before it says that it is lost.
+type heldLock struct {
+	resourcelock.Interface
+	// doubt goes off when the lease was not renewed for heldFor.
+	doubt  *time.Timer
+	finish func()
+}
+
+func (l *heldLock) Create(ctx context.Context, record resourcelock.LeaderElectionRecord) error {
+	return l.held(l.Interface.Create(ctx, record))
+}
+
+func (l *heldLock) Update(ctx context.Context, record resourcelock.LeaderElectionRecord) error {
+	if record.HolderIdentity == "" {
+		l.finish()
+		return l.Interface.Update(ctx, record)
 	}
+	return l.held(l.Interface.Update(ctx, record))
+}
+
+func (l *heldLock) held(err error) error {
+	if err == nil {
+		l.doubt.Reset(heldFor)
+	}
+	return err
 }

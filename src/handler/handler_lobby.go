@@ -231,12 +231,24 @@ func Handle_SocketLobby(c *websocket.Conn) {
 		}
 		return nil
 	}
+	// A member who may read no more gets no message, but is told if the lobby has closed.
+	// An empty one is only that question.
 	send := func(message []byte) error {
-		if err := authorize(); err != nil {
-			return err
+		denied := authorize()
+		if denied != nil {
+			message = nil
+			if lobby, err := repository.GetLobby(id); err == nil && lobby == nil {
+				message, _ = ministration.LobbyMessage(ministration.LobbyClosed, "")
+			}
+		}
+		if len(message) == 0 {
+			return denied
 		}
 		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		return conn.WriteMessage(websocket.TextMessage, message)
+		if err := conn.WriteMessage(websocket.TextMessage, message); err != nil {
+			return err
+		}
+		return denied
 	}
 
 	// Players who host their own game say nothing while they play: being connected counts.
@@ -304,6 +316,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			case <-membership.C:
 				// Quiet sockets must also close when their member leaves.
 				if authorize() != nil {
+					write(nil)
 					return
 				}
 			}
@@ -331,6 +344,7 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			return
 		}
 		if authorize() != nil {
+			write(nil)
 			return
 		}
 		signal, err := parseSignal(message)

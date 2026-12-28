@@ -10,16 +10,23 @@ import (
 	dbtype "viral-game-network/src/database/type"
 )
 
-func Service_Lobby_Notify(lobby_id string, msg string, user_id string) error {
-	channel := "lobby:" + lobby_id + ":channel"
+// LobbyClosed is the last thing a lobby's members are told.
+const LobbyClosed = "Server:Lobby Closed"
 
-	tmp := dbtype.LobbyMessage{
+// LobbyMessage is a message as a lobby's sockets send it; user_id "" is the service.
+func LobbyMessage(msg string, user_id string) ([]byte, error) {
+	return json.Marshal(dbtype.LobbyMessage{
 		ID:           &models.RecordID{Table: "Lobby_Message", ID: uuid.NewString()},
 		User_ID:      user_id,
 		Date_Created: strconv.FormatInt(time.Now().Unix(), 10),
-		Body:         string(msg),
-	}
-	fin, err := json.Marshal(tmp)
+		Body:         msg,
+	})
+}
+
+func Service_Lobby_Notify(lobby_id string, msg string, user_id string) error {
+	channel := "lobby:" + lobby_id + ":channel"
+
+	fin, err := LobbyMessage(msg, user_id)
 	if err != nil {
 		return err
 	}

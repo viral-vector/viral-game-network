@@ -395,7 +395,7 @@ func TestGuestSessionsCannotImpersonateAdminsOrPlayers(t *testing.T) {
 }
 
 func TestLobbySocketRevokesDepartedMembership(t *testing.T) {
-	for _, action := range []string{"receive", "send", "quiet"} {
+	for _, action := range []string{"receive", "send", "quiet", "closed", "closed and told"} {
 		t.Run(action, func(t *testing.T) {
 			redis := support.Storage(t)
 			t.Setenv("CACHE_ENDPOINT", redis.Addr())
@@ -440,7 +440,25 @@ func TestLobbySocketRevokesDepartedMembership(t *testing.T) {
 			if _, _, err := connection.ReadMessage(); err != nil {
 				t.Fatal("socket did not finish replay", err)
 			}
-			if err := repository.UnlinkLobbyUser(room, user); err != nil {
+			if strings.HasPrefix(action, "closed") {
+				// Whoever closes it, those connected are told, and nothing after that.
+				now, err := repository.GetLobby(room.ModelID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if closed, err := repository.CloseUnusedLobby(now); err != nil || !closed {
+					t.Fatal(closed, err)
+				}
+				if action == "closed and told" {
+					if err := ministration.Service_Lobby_Notify(room.ModelID(), ministration.LobbyClosed, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var told dbtype.LobbyMessage
+				if _, raw, err := connection.ReadMessage(); err != nil || json.Unmarshal(raw, &told) != nil || told.Body != ministration.LobbyClosed || told.User_ID != "" {
+					t.Fatalf("a member was not told that the lobby closed: %s %v", raw, err)
+				}
+			} else if err := repository.UnlinkLobbyUser(room, user); err != nil {
 				t.Fatal(err)
 			}
 			switch action {

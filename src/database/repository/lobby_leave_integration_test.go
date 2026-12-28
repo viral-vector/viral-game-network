@@ -9,6 +9,7 @@ import (
 	"time"
 	"viral-game-network/src/database"
 	dbtype "viral-game-network/src/database/type"
+	"viral-game-network/src/gameserver"
 	"viral-game-network/tests/support"
 )
 
@@ -167,26 +168,28 @@ func TestTouchOccupiedLobby(t *testing.T) {
 	support.Storage(t)
 	const long = "2020-01-01T00:00:00Z"
 	for name, tc := range map[string]struct {
-		mode string
-		age  time.Duration
-		kept bool
+		server   bool
+		reported string
+		age      time.Duration
+		kept     bool
 	}{
-		"hosted by a player":  {dbtype.ServerModeNone, time.Minute, true},
-		"of before the modes": {"", time.Minute, true},
-		"with its own server": {dbtype.ServerModeDedicated, time.Minute, false},
-		"open for too long":   {dbtype.ServerModeNone, 2 * time.Hour, false},
+		"hosted by a player":        {false, "", time.Minute, true},
+		"its server reports":        {true, "2020-01-01T00:00:00.000Z", time.Minute, false},
+		"its server never reported": {true, "", time.Minute, true},
+		"open for too long":         {false, "", 2 * time.Hour, false},
 	} {
 		app, users := lobbyFixture(t, strings.ReplaceAll(name, " ", "-"), "Host")
 		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		mode := "'" + tc.mode + "'"
-		if tc.mode == "" {
-			mode = "NONE"
+		if tc.server {
+			if err := WriteServerRecord(lobby, gameserver.Record{State: gameserver.Ready}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if _, err := database.Query[any](`UPDATE type::record($app) SET server_mode=`+mode+`; UPDATE type::record($id) SET date_updated=$old, date_created=$created;`,
-			map[string]interface{}{"app": app.ModelID(), "id": lobby.ModelID(), "old": long, "created": time.Now().Add(-tc.age).UTC().Format(time.RFC3339)}); err != nil {
+		if _, err := database.Query[any](`UPDATE Server SET last_heartbeat=$reported WHERE name=$name; UPDATE type::record($id) SET date_updated=$old, date_created=$created;`,
+			map[string]interface{}{"reported": tc.reported, "name": lobby.Name, "id": lobby.ModelID(), "old": long, "created": time.Now().Add(-tc.age).UTC().Format(time.RFC3339)}); err != nil {
 			t.Fatal(err)
 		}
 		if err := TouchOccupiedLobby(lobby.ModelID(), time.Hour); err != nil {
@@ -194,6 +197,53 @@ func TestTouchOccupiedLobby(t *testing.T) {
 		}
 		if now, err := GetLobby(lobby.ModelID()); err != nil || (now.Date_Updated != long) != tc.kept {
 			t.Errorf("%s: %+v %v", name, now, err)
+		}
+	}
+}
+
+// Many members are connected to one lobby: one of them marking it is enough.
+func TestTouchOccupiedLobbyWritesSeldom(t *testing.T) {
+	support.Storage(t)
+	app, users := lobbyFixture(t, "one", "Host")
+	lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ago, marked := range map[time.Duration]bool{10 * time.Second: false, 25 * time.Second: true} {
+		used := time.Now().Add(-ago).UTC().Format(time.RFC3339)
+		if _, err := database.Query[any](`UPDATE type::record($id) SET date_updated=$used;`, map[string]interface{}{"id": lobby.ModelID(), "used": used}); err != nil {
+			t.Fatal(err)
+		}
+		if err := TouchOccupiedLobby(lobby.ModelID(), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := GetLobby(lobby.ModelID()); err != nil || (now.Date_Updated != used) != marked {
+			t.Errorf("used %v ago: %+v %v", ago, now, err)
+		}
+	}
+}
+
+// The last to leave closes a lobby, whose server's record does not hold it open unless
+// a server runs.
+func TestTheLastToLeaveClosesALobbyWithoutARunningServer(t *testing.T) {
+	support.Storage(t)
+	for state, closes := range map[gameserver.State]bool{
+		gameserver.Requested: true, gameserver.Failed: true, gameserver.Ended: true,
+		gameserver.Starting: false, gameserver.Ready: false, "": false,
+	} {
+		app, users := lobbyFixture(t, "game-"+string(state), "Host")
+		lobby, err := PutLobby(&dbtype.Lobby{Name: "Room"}, app, users[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteServerRecord(lobby, gameserver.Record{State: state}); err != nil {
+			t.Fatal(err)
+		}
+		if err := LeaveLobby(lobby.ModelID(), users[0]); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := GetLobby(lobby.ModelID()); err != nil || (now == nil) != closes {
+			t.Errorf("server %q: %+v %v", state, now, err)
 		}
 	}
 }
