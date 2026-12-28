@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"fmt"
 	"time"
 	"viral-game-network/src/database"
@@ -51,6 +52,9 @@ func AllUser(count int, pager int, search string) ([]dbtype.User, int, error) {
 	return users, total[0].Total, nil
 }
 
+// ErrNoUser: the store answered, and has no such user.
+var ErrNoUser = errors.New("User not found")
+
 func GetUser(id string) (*dbtype.User, error) {
 	// Get user by name or guid.
 	users, err := database.Query[dbtype.User](
@@ -64,7 +68,7 @@ func GetUser(id string) (*dbtype.User, error) {
 	}
 
 	if len(users) == 0 {
-		return nil, fmt.Errorf("User not found")
+		return nil, ErrNoUser
 	}
 
 	return &users[0], nil
@@ -106,6 +110,24 @@ func PutUser(user *dbtype.User) (*dbtype.User, error) {
 	user.Date_Created = now
 	user.Guid = database.GetUUID()
 	return database.Create[dbtype.User](user)
+}
+
+// DeleteIdleGuests deletes players who have not signed in for idleFor and are in no
+// lobby: every visit makes a new one. At most a thousand at a time; it returns how many.
+func DeleteIdleGuests(idleFor time.Duration) (int, error) {
+	gone, err := database.Query[dbtype.User](`
+		LET $idle = SELECT VALUE id FROM User
+			WHERE (date_last_login ?? date_created) < $before AND array::len(<-Lobby_Users) = 0 LIMIT 1000;
+		DELETE $idle RETURN BEFORE;`,
+		map[string]interface{}{"before": time.Now().Add(-idleFor).UTC().Format(time.RFC3339)})
+	count := 0
+	for _, user := range gone {
+		// The LET statement answers too, with nothing.
+		if user.ID != nil {
+			count++
+		}
+	}
+	return count, err
 }
 
 func DelUser(id string, user *dbtype.User) error {

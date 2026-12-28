@@ -56,18 +56,28 @@ func serve_routes(app *fiber.App) {
 	// Root Routes
 	app.Get("/", handler.Handle_Root).Name("root")
 	app.Get("/health", handler.Handle_Health).Name("health")
+	app.Get("/ready", handler.Handle_Ready).Name("ready")
 
 	/**
 	 * 	Auth Routes
 	 */
 	auth := app.Group("/auth")
+	// A sign-in makes a player, and an admin's costs a second of work to check: few of
+	// either from one address. Players behind one address share the first limit.
+	signIns := func(name string, most int) fiber.Handler {
+		return limiter.New(limiter.Config{
+			Max: most, Expiration: time.Minute, LimiterMiddleware: limiter.SlidingWindow{},
+			KeyGenerator: func(c fiber.Ctx) string { return name + ":" + c.IP() },
+			Storage:      redis.New(redis.Config{URL: "redis://:" + os.Getenv("CACHE_PASSWORD") + "@" + os.Getenv("CACHE_ENDPOINT") + "/0"}),
+		})
+	}
 	// User Authentication
 	auth.Use([]string{"/lobby", "/guest"}, handler.Handle_ValidateAppKey)
 	auth.Post("/lobby", handler.Handle_ValidateTokenUsers, handler.Handle_AuthLobby).Name("auth/lobby")
-	auth.Post("/guest", handler.Handle_AuthGuest).Name("auth/guest")
+	auth.Post("/guest", signIns("guest-sign-in", 60), handler.Handle_AuthGuest).Name("auth/guest")
 	// Admin Authentication
 	auth.Get("/admin", handler.Handle_RedirectAdmin, handler.Handle_AuthAdmin).Name("auth/admin")
-	auth.Post("/admin", handler.Handle_RedirectAdmin, handler.Handle_AuthAdmin).Name("auth/admin/submit")
+	auth.Post("/admin", signIns("admin-sign-in", 10), handler.Handle_RedirectAdmin, handler.Handle_AuthAdmin).Name("auth/admin/submit")
 	auth.Get("/admin/refresh", handler.Handle_ValidateTokenAdmin, handler.Handle_AuthAdminRefresh).Name("auth/admin/refresh")
 	auth.Get("/admin/logout", handler.Handle_ValidateTokenAdmin, handler.Handle_AuthAdminLogout).Name("auth/admin/logout")
 
@@ -185,6 +195,7 @@ func serve_routes(app *fiber.App) {
 	grp_lobby.Post("/join", codeGuesses, handler.Handle_JoinLobbyByCode).Name("lobby/join-by-code")
 	grp_lobby.Post("/:id/join", codeGuesses, handler.Handle_JoinLobby).Name("lobby/join")
 	grp_lobby.Post("/:id/leave", handler.Handle_LeaveLobby).Name("lobby/leave")
+	grp_lobby.Post("/:id/remove", middleware.Lobby_Write, handler.Handle_RemoveMember).Name("lobby/remove")
 	grp_lobby.Get("/:id/socket", middleware.Lobby_Read, websocket.New(handler.Handle_SocketLobby, websocket.Config{
 		Subprotocols: []string{handler.LobbySocketProtocol},
 	})).Name("lobby/socket")

@@ -5,10 +5,13 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"viral-game-network/src/auth"
 	"viral-game-network/src/database"
+	"viral-game-network/src/database/repository"
 	"viral-game-network/src/job"
 	"viral-game-network/src/k8"
 	"viral-game-network/src/serverworker"
@@ -94,8 +97,32 @@ func ServeApp() {
 	}); err != nil {
 		log.Fatal(err)
 	}
+	go forgetIdleGuests()
 	app := NewApp("./views", "./public")
 	log.Fatal(app.Listen(":" + os.Getenv("VNET_PORT")))
+}
+
+// forgetIdleGuests deletes players nobody has been for VNET_GUEST_DAYS (30), hourly.
+// Every web process may: a player is deleted once.
+func forgetIdleGuests() {
+	days, err := strconv.Atoi(os.Getenv("VNET_GUEST_DAYS"))
+	if err != nil || days < 1 {
+		days = 30
+	}
+	for ; ; time.Sleep(time.Hour) {
+		for {
+			gone, err := repository.DeleteIdleGuests(time.Duration(days) * 24 * time.Hour)
+			if err != nil {
+				log.Printf("[guests]ERROR: %v", err)
+			}
+			if gone > 0 {
+				log.Printf("[guests]: %d idle for %d days deleted", gone, days)
+			}
+			if gone < 1000 {
+				break
+			}
+		}
+	}
 }
 
 func ServeCMD(name string) {

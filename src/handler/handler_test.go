@@ -36,7 +36,7 @@ func TestRejectMissingAndMalformedUserTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 		response.Body.Close()
-		if response.StatusCode != 403 {
+		if response.StatusCode != 401 {
 			t.Fatalf("invalid token accepted: %d", response.StatusCode)
 		}
 	}

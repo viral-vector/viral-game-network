@@ -40,7 +40,11 @@ services:
       - .env
     container_name: viral-game-network-store-surrealdb
     restart: always
-    command: start --user=${STORE_USERNAME} --pass=${STORE_PASSWORD}
+    # Without a path it keeps everything in memory. The volume is root's.
+    user: root
+    # The user and password are set when the volume is new. Later, change them in the database:
+    # DEFINE USER OVERWRITE <name> ON ROOT PASSWORD '<new>' ROLES OWNER;
+    command: start --user=${STORE_USERNAME} --pass=${STORE_PASSWORD} rocksdb:/data/vgn.db
     ports:
       - 8000:8000
     volumes:

@@ -18,7 +18,7 @@ func TestPublicRoutesAndAuthenticationBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		path   string
 		status int
-	}{{"/", 200}, {"/health", 200}, {"/api/lobby", 403}, {"/admin", 302}, {"/missing", 404}} {
+	}{{"/", 200}, {"/health", 200}, {"/ready", 503}, {"/api/lobby", 401}, {"/admin", 302}, {"/missing", 404}} {
 		t.Run(tc.path, func(t *testing.T) {
 			response, err := app.Test(httptest.NewRequest("GET", tc.path, nil))
 			if err != nil {

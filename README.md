@@ -121,6 +121,15 @@ send `?players=0`, so that its lobby can. Without a server that reports, a lobby
 while a member is connected to its socket, for up to the same 12 hours
 (`VNET_LOBBY_MAX_HOURS`).
 
+Players are guests: one who has not signed in for 30 days (`VNET_GUEST_DAYS`) and is in no
+lobby is deleted. Sign-ins from one address are limited to 60 a minute, an admin's to 10.
+A token that no longer holds is answered with 401. A lobby's host ends another's membership
+with `POST /api/lobby/:id/remove` and `{"user": key}`.
+
+`/health` says that the process runs: use it for a liveness probe. `/ready` answers 503 while
+the database does not: use it for readiness and for monitoring. A lost connection to the
+database is made again by itself, so nothing needs a restart then.
+
 **The server worker** (new, on trial) will replace these four jobs: it gives lobbies their
 servers, closes lobbies nobody uses and records what the cluster says. It acts within a
 second of what happens to a server, where they act when they are next run. Run the image with `VNET_JOB_NAME=server_worker` as a deployment of

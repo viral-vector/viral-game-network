@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -405,18 +406,67 @@ func LeaveLobby(id string, user *dbtype.User) error {
 		return err
 	}
 	if !held {
-		return fmt.Errorf("lobby busy; retry leaving")
+		return errLeaveBusy
 	}
 	return nil
+}
+
+// errLeaveBusy: another change of the lobby is under way.
+var errLeaveBusy = errors.New("lobby busy; retry leaving")
+
+const (
+	// leaveTries, leaveWait: how often and how far apart LeaveLobbies asks a busy lobby.
+	leaveTries = 5
+	leaveWait  = 200 * time.Millisecond
+)
+
+// LeaveLobbies ends every membership of a user, as leaving each would, and names the
+// lobbies left. PutLobby takes its host out of them without handing them on.
+func LeaveLobbies(user *dbtype.User) ([]string, error) {
+	if user == nil || user.ID == nil {
+		return nil, fmt.Errorf("missing user")
+	}
+	rows, err := database.Query[struct {
+		Label string `json:"label"`
+	}](`SELECT <string>record::id(in) AS label FROM Lobby_Users WHERE out=type::record($user);`,
+		map[string]interface{}{"user": user.ModelID()})
+	if err != nil {
+		return nil, err
+	}
+	var left []string
+	var failures error
+	for _, row := range rows {
+		id := "Lobby:" + row.Label
+		err := LeaveLobby(id, user)
+		for try := 1; try < leaveTries && errors.Is(err, errLeaveBusy); try++ {
+			time.Sleep(leaveWait)
+			err = LeaveLobby(id, user)
+		}
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		left = append(left, id)
+	}
+	return left, failures
+}
+
+// LobbyName is a lobby's name as it is kept, or why it may not have it.
+func LobbyName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 128 {
+		return "", fmt.Errorf("invalid lobby name")
+	}
+	return name, nil
 }
 
 func PutLobby(body *dbtype.Lobby, app *dbtype.Application, user *dbtype.User) (*dbtype.Lobby, error) {
 	if body == nil || app == nil || app.ID == nil {
 		return nil, fmt.Errorf("missing lobby or application")
 	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" || len(name) > 128 {
-		return nil, fmt.Errorf("invalid lobby name")
+	name, err := LobbyName(body.Name)
+	if err != nil {
+		return nil, err
 	}
 	if app.ID.Table != "Application" || (user != nil && (user.ID == nil || user.ID.Table != "User")) {
 		return nil, fmt.Errorf("invalid application or host")

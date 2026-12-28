@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"github.com/gofiber/fiber/v3"
 	"strings"
@@ -84,8 +85,9 @@ func Handle_ValidateTokenUsers(c fiber.Ctx) error {
 
 	claims, err := auth.ValidateTokenFor(token, auth.UserAudience)
 
+	// 401: only a new sign-in helps. 403 is for what this user may not do.
 	if err != nil {
-		c.Status(fiber.StatusForbidden)
+		c.Status(fiber.StatusUnauthorized)
 		return c.JSON(fiber.Map{
 			"status":  "error",
 			"message": "Unauthorized: Bad Token @ " + err.Error(),
@@ -93,8 +95,11 @@ func Handle_ValidateTokenUsers(c fiber.Ctx) error {
 	}
 
 	user, err := repository.GetUser(claims.Subject)
-	if err != nil || user == nil {
-		return fiber.ErrForbidden
+	if errors.Is(err, repository.ErrNoUser) {
+		return fiber.ErrUnauthorized
+	}
+	if err != nil {
+		return fiber.ErrServiceUnavailable
 	}
 	c.Locals("user", user)
 	c.Locals("session_expires", claims.ExpiresAt.Time)

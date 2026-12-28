@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v3"
 	"io"
@@ -131,7 +132,7 @@ func TestGuestLobbyAndHeartbeatFlow(t *testing.T) {
 	}
 	request(t, app, "GET", "/api/host/"+id+"/tick", nil, serverToken, "", 200)
 	request(t, app, "GET", "/api/host/Lobby:another/tick", nil, serverToken, "", 403)
-	request(t, app, "GET", "/api/lobby", nil, serverToken, "", 403)
+	request(t, app, "GET", "/api/lobby", nil, serverToken, "", 401)
 	request(t, app, "GET", "/admin/users", nil, "", "VNET_SESSION="+serverToken, 302)
 	response = request(t, app, "POST", "/api/host/"+id+"/refresh", nil, serverToken, "", 200)
 	var refreshed struct {
@@ -147,7 +148,10 @@ func TestGuestLobbyAndHeartbeatFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request(t, app, "GET", "/api/lobby", nil, unknown, "", 403)
+	request(t, app, "GET", "/api/lobby", nil, unknown, "", 401)
+	request(t, app, "GET", "/api/lobby/Lobby:missing", nil, extraToken, "", 404)
+	request(t, app, "GET", "/health", nil, "", "", 200)
+	request(t, app, "GET", "/ready", nil, "", "", 200)
 	request(t, app, "POST", "/api/lobby/Lobby:missing/join", nil, extraToken, "", 400)
 }
 
@@ -192,7 +196,7 @@ func TestBootstrapAndAdminSessionViews(t *testing.T) {
 				t.Fatalf("invalid session cookie: %v", err)
 			}
 			sessionExpiry = claims.ExpiresAt.Unix()
-			request(t, app, "GET", "/api/lobby", nil, item.Value, "", 403)
+			request(t, app, "GET", "/api/lobby", nil, item.Value, "", 401)
 		}
 	}
 	if cookie == "" {
@@ -387,10 +391,10 @@ func TestGuestSessionsCannotImpersonateAdminsOrPlayers(t *testing.T) {
 		if err := repository.DelUser(user.ModelID(), user); err != nil {
 			t.Fatal(err)
 		}
-		request(t, app, "GET", "/api/lobby", nil, renewed.Token, "", 403)
+		request(t, app, "GET", "/api/lobby", nil, renewed.Token, "", 401)
 	})
 	t.Run("lobby login requires an authenticated session", func(t *testing.T) {
-		request(t, app, "POST", "/auth/lobby", map[string]string{"name": "Player"}, "", "", 403)
+		request(t, app, "POST", "/auth/lobby", map[string]string{"name": "Player"}, "", "", 401)
 	})
 }
 
@@ -483,6 +487,94 @@ func TestLobbySocketRevokesDepartedMembership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A host frees the seat of a player who has gone; hosting anew leaves what was hosted.
+func TestHostRemovesAMemberAndHostsAnew(t *testing.T) {
+	redis := support.Storage(t)
+	t.Setenv("CACHE_ENDPOINT", redis.Addr())
+	if _, err := repository.PutApplication(&dbtype.Application{Name: "Game", Guid: "game", Image: "game", Port: "4000", Command: "server", Lobby_Max_Players: "2", Lobby_Max_Persist: "30"}); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp("../views", "../public")
+	player := func(name string) (*dbtype.User, string) {
+		user, err := repository.PutUser(&dbtype.User{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := auth.GenerateToken(user.Name, user.ModelID(), auth.UserAudience)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user, token
+	}
+	key := func(user *dbtype.User) string { return fmt.Sprint(user.ID.ID) }
+	host, hostToken := player("Host")
+	gone, goneToken := player("Gone")
+	_, nextToken := player("Next")
+	hostLobby := func() *dbtype.Lobby {
+		var made struct{ Data dbtype.Lobby }
+		decode(t, request(t, app, "POST", "/api/lobby/host", map[string]string{"name": "Room", "app": "game"}, hostToken, "", 200), &made)
+		return &made.Data
+	}
+	id := hostLobby().ModelID()
+	request(t, app, "POST", "/api/lobby/"+id+"/join", nil, goneToken, "", 200)
+	request(t, app, "POST", "/api/lobby/"+id+"/join", nil, nextToken, "", 400)
+	remove := "/api/lobby/" + id + "/remove"
+	request(t, app, "POST", remove, map[string]string{"user": key(host)}, goneToken, "", 403)
+	request(t, app, "POST", remove, map[string]string{"user": key(host)}, hostToken, "", 400)
+	request(t, app, "POST", remove, map[string]string{"user": "nobody"}, hostToken, "", 400)
+	request(t, app, "POST", remove, map[string]string{"user": key(gone)}, hostToken, "", 200)
+	request(t, app, "POST", "/api/lobby/"+id+"/join", nil, nextToken, "", 200)
+
+	// The one who stays inherits the room; with nobody left it is closed.
+	second := hostLobby().ModelID()
+	if now, err := repository.GetLobby(id); err != nil || now == nil || now.Lobby_Host == nil || now.Lobby_Host.Name != "Next" {
+		t.Fatalf("the first room was not handed on: %+v %v", now, err)
+	}
+	// A request that makes no room leaves nothing.
+	request(t, app, "POST", "/api/lobby/host", map[string]string{"name": "", "app": "game"}, hostToken, "", 400)
+	if now, err := repository.GetLobby(second); err != nil || now == nil {
+		t.Fatalf("a refused request closed the room: %v", err)
+	}
+	hostLobby()
+	if now, err := repository.GetLobby(second); err != nil || now != nil {
+		t.Fatalf("an empty room stays: %+v %v", now, err)
+	}
+}
+
+// Sign-ins from one address are limited, an admin's more than a player's.
+func TestSignInsAreLimited(t *testing.T) {
+	redis := support.Storage(t)
+	t.Setenv("CACHE_ENDPOINT", redis.Addr())
+	if err := repository.AddApiKey("test", "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp("../views", "../public")
+	// How many come through before one is refused.
+	passed := func(path string, body map[string]string, most int) int {
+		for n := range most + 1 {
+			payload, _ := json.Marshal(body)
+			req := httptest.NewRequest("POST", path, bytes.NewReader(payload))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Viral-Game-Network-AppKey", "test-key")
+			response, err := app.Test(req, fiber.TestConfig{Timeout: 60 * time.Second, FailOnTimeout: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode == 429 {
+				return n
+			}
+		}
+		return most + 1
+	}
+	if n := passed("/auth/admin", map[string]string{"username": "admin", "password": "guess"}, 10); n != 10 {
+		t.Errorf("%d guesses at an admin's password in a minute, not 10", n)
+	}
+	if n := passed("/auth/guest", map[string]string{"name": ""}, 60); n != 60 {
+		t.Errorf("%d guest sign-ins from one address in a minute, not 60", n)
 	}
 }
 

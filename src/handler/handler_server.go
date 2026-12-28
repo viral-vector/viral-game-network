@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strconv"
@@ -36,7 +37,10 @@ func Handle_ValidateHeartbeatToken(c fiber.Ctx) error {
 	}
 	if !serverSession {
 		user, err := repository.GetUser(claims.Subject)
-		if err != nil || user == nil || lobby.Lobby_Host == nil || lobby.Lobby_Host.ModelID() != user.ModelID() {
+		if err != nil && !errors.Is(err, repository.ErrNoUser) {
+			return fiber.ErrServiceUnavailable
+		}
+		if err != nil || lobby.Lobby_Host == nil || lobby.Lobby_Host.ModelID() != user.ModelID() {
 			return fiber.ErrForbidden
 		}
 	}

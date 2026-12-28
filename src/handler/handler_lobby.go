@@ -15,6 +15,7 @@ import (
 
 	"github.com/gofiber/contrib/v3/websocket"
 	"github.com/gofiber/fiber/v3"
+	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
 type HostLobbyRequestDTO struct {
@@ -95,8 +96,11 @@ func redactLobbyCode(lobby *dbtype.Lobby, user *dbtype.User) {
 
 func Handle_GetLobby(c fiber.Ctx) error {
 	lobby, err := repository.GetLobby(c.Params("id"))
-	if err != nil || lobby == nil {
+	if err != nil {
 		return fiber.ErrBadRequest
+	}
+	if lobby == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"status": "error", "message": "Lobby not found"})
 	}
 	redactLobbyCode(lobby, c.Locals("user").(*dbtype.User))
 	return c.JSON(fiber.Map{"status": "success", "data": lobby})
@@ -155,6 +159,23 @@ func Handle_LeaveLobby(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "success"})
 }
 
+// Handle_RemoveMember ends another's membership, for a lobby's host: a player who has
+// gone without leaving. It keeps nobody out: a code or a public lobby lets them in again.
+func Handle_RemoveMember(c fiber.Ctx) error {
+	var dto struct {
+		User string `json:"user" form:"user"`
+	}
+	host := c.Locals("user").(*dbtype.User)
+	if err := c.Bind().Body(&dto); err != nil || dto.User == "" || len(dto.User) > 128 || dto.User == memberKey(host) {
+		return fiber.ErrBadRequest
+	}
+	member := &dbtype.User{ID: &models.RecordID{Table: "User", ID: dto.User}}
+	if err := repository.LeaveLobby(c.Params("id"), member); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "error", "message": "Error removing member: " + err.Error()})
+	}
+	return c.JSON(fiber.Map{"status": "success"})
+}
+
 // Handle_HostLobby
 func Handle_HostLobby(c fiber.Ctx) error {
 	dto := new(HostLobbyRequestDTO)
@@ -173,6 +194,9 @@ func Handle_HostLobby(c fiber.Ctx) error {
 		Guid: dto.App,
 		Name: dto.App,
 	})
+	if err == nil {
+		_, err = repository.LobbyName(dto.Name)
+	}
 	if err != nil {
 		c.Status(fiber.StatusBadRequest)
 		return c.JSON(fiber.Map{
@@ -181,6 +205,14 @@ func Handle_HostLobby(c fiber.Ctx) error {
 		})
 	}
 
+	// Whoever hosts anew leaves what they were in before.
+	left, err := repository.LeaveLobbies(user)
+	if err != nil {
+		log.Printf("[Handle_HostLobby]ERROR: %s leaving earlier lobbies: %v", user.ModelID(), err)
+	}
+	for _, id := range left {
+		serverevents.Look(id)
+	}
 	// Insert Lobby
 	lobby, err := repository.PutLobby(&dbtype.Lobby{
 		Name: dto.Name,
@@ -200,6 +232,9 @@ func Handle_HostLobby(c fiber.Ctx) error {
 		"data":   lobby,
 	})
 }
+
+// lobbySocketPing: shorter than the idle limits of common proxies (60 s).
+const lobbySocketPing = 25 * time.Second
 
 // lobbyOccupiedEvery: how often a connected member keeps its lobby open. A game's limit
 // may be as short as a minute.
@@ -302,6 +337,9 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			conn.SetReadDeadline(time.Now())
 			conn.Close()
 		}()
+		// A proxy cuts a line nobody speaks on; a browser answers this by itself.
+		alive := time.NewTicker(lobbySocketPing)
+		defer alive.Stop()
 		membership := time.NewTicker(time.Second)
 		defer membership.Stop()
 		occupied := time.NewTicker(lobbyOccupiedEvery)
@@ -311,6 +349,10 @@ func Handle_SocketLobby(c *websocket.Conn) {
 			select {
 			case message, open := <-messages:
 				if !open || write([]byte(message.Payload)) != nil {
+					return
+				}
+			case <-alive.C:
+				if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
 					return
 				}
 			case <-occupied.C:

@@ -15,20 +15,13 @@ import (
 var DBS *surrealdb.DB
 
 // Connect initializes storage explicitly so importing a package has no network effects.
-// Migrations finish before callers can bootstrap or serve requests.
+// Migrations finish before callers can bootstrap or serve requests. A line that breaks
+// later is made again.
 func Connect(endpoint, namespace, name, username, password string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	db, err := surrealdb.FromEndpointURLString(ctx, endpoint)
+	db, err := open(ctx, endpoint, namespace, name, username, password)
 	if err != nil {
-		return err
-	}
-	if _, err = db.SignIn(ctx, &surrealdb.Auth{Username: username, Password: password}); err != nil {
-		db.Close(context.Background())
-		return err
-	}
-	if err = db.Use(ctx, namespace, name); err != nil {
-		db.Close(context.Background())
 		return err
 	}
 	if err = migrations.Migrations_Run(db); err != nil {
